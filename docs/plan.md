@@ -20,23 +20,46 @@
 - [ ] 바퀴 · 팔의 물리값 (무게 · 마찰 · 모터) 을 녹화에서 찾기
 - [ ] 손목 카메라가 붙은 각도 · 자리
 - [ ] 진짜 로봇의 녹화로 (지금까지는 진짜 역할을 하는 시뮬로만 했다)
+- [ ] 관절의 armature (모터 회전자의 관성) 도 물리값으로. 지금 표에는 없다
+- [ ] 물리값 이름을 stiffness · damping · friction · effort_limit 로 바꿀지 (저장한 `found.yaml` 도 같이 바뀐다)
+- [ ] 다음: 맞춘 값과 sigma 를 파일 하나로 내고 (Isaac 쪽 calibration 의 `fit.json` 자리), 학습 쪽 robot cfg 와 srf-gym 의 domain randomization (가운데 · 폭) 이 그것을 명시적으로 읽는다. 파일이 없으면 기본값으로 가지 않고 멈춘다. 어느 로봇에서 쟀는지 적고, 로봇이 다르면 쓰지 않는다. 칸 이름은 학습 쪽과 맞춘다
 
 ### 3. mirror — 실시간으로 따라가기
 - [ ] 진짜와 복제를 나란히 보는 창 둘, 차이를 숫자로
 - [ ] 트윈으로 리더 · 팔로워 조종: 노드는 [srf-teleop](../../srf-teleop) 의 `leader_follower` 를 그대로 쓴다. 벌어지면 멈추는 것이 먼저다
 
-## 이미 있는 코드 (아직 옮기지 않았다)
+## 있는 코드 (2026-12-24 에 옮겼다)
 
-`srf-examples/examples/physical-ai-ws/twin/` 에서 증명한 뒤 여기로 뗀다.
+`srf-examples/examples/physical-ai-ws/twin/` 에 있던 엔진을 동작 그대로 옮겼다. 엔진은 여기, 그것을 실행해 눈으로 확인하는 것은 physical-ai-ws 다 (사용자, 2026-12-24).
 
-| 지금 파일 | 갈 폴더 |
+| 옛 파일 | 지금 |
 |---|---|
-| `map_world.*` · `map_world_score_main.cpp` | `world` |
-| `fit.*` · `scan_match.*` · `fingertip.hpp` · `calibrate_main.cpp` · `score_main.cpp` | `calibration` |
-| `live.*` · `window.hpp` · `twin_main.cpp` | `mirror` |
-| `truth_main.cpp` (진짜 역할) · `scene.hpp` | 앱에 남긴다 |
+| `map_world.*` | `world/map_world` |
+| `map_world_score_main.cpp` 의 부딪힘 재기 | `world/clearance`. 시뮬 D435 의 깊이를 찍는 쪽은 앱에 남겼다: 옮기면 라이브러리가 카메라 드라이버 (realsense-srf) 에 기댄다 |
+| `fit.*` · `scan_match.*` · `fingertip.hpp` | `calibration/` 의 같은 이름 |
+| `calibrate_main.cpp` · `score_main.cpp` 의 셈 | `calibration/calibrate` · `calibration/score`. 인자 · 파일 읽고 쓰기는 앱 |
+| `live.*` · `window.hpp` | `mirror/` 의 같은 이름. 복제 로봇은 앱이 `SimRobot` 으로 만들어 넘긴다 |
+| 앱 `simulator/` 의 `Track` · `Commands` · `Recording` · `Response` · `Spread` 와 그 셈 | `track.hpp`: 위의 것들이 모두 쓰는데 라이브러리가 앱을 볼 수는 없다 |
 
-`map_world_main.cpp` (지도 안 주행) 는 옮기지 않는다.
+앱에 있는 것: `truth_main` (진짜 역할) · `scene.hpp` · `twin_main` 등 실행하는 것 · 로봇의 물리값 표 · 녹화 읽기 · `map_world_main` (지도 안 주행).
+
+## Isaac 의 개념 ↔ 우리 자리
+
+개념과 이름은 Isaac Sim · Isaac Lab 을 따른다 (사용자, 2026-12-24). 물리는 MuJoCo, 언어는 C++.
+
+| Isaac | 우리 | 다르게 한 것 · 까닭 |
+|---|---|---|
+| Scene (`World`, `InteractiveScene`) | `world` 의 `MapWorld` | 로봇은 앱이 세상에 넣는다 |
+| real2sim 재구성 (NuRec: 보이는 메시 + 따로 붙인 collider) | `MapWorld`: 보이는 것 = 잰 면, 부딪히는 것 = `collision_boxes` | 상자로 한다: MuJoCo 는 메시를 볼록 껍질로 부딪힌다 |
+| `Articulation` + `spawn` | `SimRobot` + `LiveOptions::spawn` | 관절 텐서가 아니라 진짜 로봇과 같은 토픽으로 몬다: 진짜와 같은 컨트롤러를 거쳐야 차이를 견줄 수 있다 |
+| robot cfg (`ArticulationCfg`) | `CalibrationSetup` · `LiveOptions` (앱의 `twin/robot_cfg.hpp` 가 채운다) | – |
+| actuator 의 stiffness · damping · friction · effort_limit | 앱의 물리값 표의 `jointN_gain` · `jointN_damping` · `jointN_friction` · `arm_torque_limit` | 이름은 그대로 두었다: 저장한 맞춘 값 (`found.yaml`) 의 열쇠다 |
+| actuator 의 armature | 없다 | 할 일 (2. calibration) |
+| actuator 의 delay (`DelayedPDActuator`) | `command_delay` · `status_delay` | 명령과 상태를 나눈다. 녹화로는 합만 보인다 |
+| 센서 cfg (offset · 최소 거리) | `Lidar{offset_x, min_range}` | – |
+| 시스템 식별 (같은 명령을 sim · real 에 넣고 응답을 견준다) | `calibration`: `Recording` (진짜의 명령 · 응답) → `respond` (시뮬의 응답) → `fit_arm` · `fit_base` | 진짜의 녹화를 그대로 되튼다. 응답 요약 (gain · 지연 · τ) 의 차이가 아니라 물리값을 바로 찾는다 |
+| domain randomization 의 범위 | `Parameter{typical, spread}` 와 맞춘 뒤의 `sigma` | 아직 학습에 넘기지 않는다: 할 일 (2. calibration) |
+| ground truth | 진짜 역할의 시뮬이 쓴 참 자세 | 채점만 읽는다 |
 
 ## 지금까지 안 것 (2026-12-23)
 
