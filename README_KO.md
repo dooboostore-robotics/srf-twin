@@ -111,7 +111,7 @@ target_link_libraries(my_twin PRIVATE srf_twin::srf_twin)
 
 ## 잰 값
 
-노트북, 2026-12-23, **다른 시뮬레이터가 진짜 로봇 역할** ([physical-ai-ws](https://github.com/dooboostore-robotics/srf-examples/tree/main/examples/physical-ai-ws)): 물리값을 숨긴 로봇 8 대를, 맞추기에 안 쓴 동작으로 채점했다. 8 대의 가운데값이다. **진짜 로봇에서는 아직 안 쟀다.**
+노트북, 2026-12-23, **다른 시뮬레이터가 진짜 로봇 역할** ([physical-ai-ws](https://github.com/dooboostore-robotics/srf-examples/tree/main/examples/physical-ai-ws)): 물리값을 숨긴 로봇 8 대를, 맞추기에 안 쓴 동작으로 채점했다. 8 대의 가운데값이다. **진짜 로봇에서는 아직 안 쟀다.** 손목 카메라 (브래킷까지 100 g) 가 없는 로봇으로 잰 값이다 (12-23). 지금 앱의 로봇에는 달려 있어서 다시 재는 중이다.
 
 | | 보통 값 | 맞춘 뒤 | 나아진 것 |
 |---|---|---|---|

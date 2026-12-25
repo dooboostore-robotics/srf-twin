@@ -111,7 +111,7 @@ A complete app, with a simulator in the role of the real robot: [physical-ai-ws]
 
 ## Measured
 
-On a laptop, 2026-12-23, with **a second simulator in the role of the real robot** ([physical-ai-ws](https://github.com/dooboostore-robotics/srf-examples/tree/main/examples/physical-ai-ws)): 8 robots with hidden physical values, scored on motions that were not used for the calibration. Medians of the 8. **Not measured on a real robot yet.**
+On a laptop, 2026-12-23, with **a second simulator in the role of the real robot** ([physical-ai-ws](https://github.com/dooboostore-robotics/srf-examples/tree/main/examples/physical-ai-ws)): 8 robots with hidden physical values, scored on motions that were not used for the calibration. Medians of the 8. **Not measured on a real robot yet.** The robot of these recordings had no wrist camera (100 g with its bracket), which the app's robot has now; the table is being measured again.
 
 | | Typical values | After calibration | Better in |
 |---|---|---|---|
