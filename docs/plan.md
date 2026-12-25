@@ -4,7 +4,7 @@ English · [한국어](plan_KO.md)
 
 2026-12-23. Built together with the user. What is written here is **candidate work and what we know so far**, not a settled design.
 
-**Big goal** (user): match the twin to the same world and keep it in sync → RL for driving and picking in [srf-gym](../../srf-gym) → two ONNX files → run them for real. While there is no real robot at hand, "real" = the truth simulation.
+**Big goal** (user): match the twin to the same world and keep it in sync → RL for driving and picking in [srf-gym](https://github.com/dooboostore-robotics/srf-gym) → two ONNX files → run them for real. While there is no real robot at hand, "real" = the truth simulation.
 **Goal**: match simulation ↔ real (calibration) and carry things over. Driving a robot around inside the twin is not a goal.
 **Yardstick**: how alike the real and simulated sensors are at the same place, and how alike the two move on the same command.
 **Method** (user): not with a hand-held camera but by **moving the robot itself**, real → sim. While the robot drives and moves its arm, the wrist D435 films the world, and the commands, joints and wheels of the same recording give the physical values too. That is why the mounting angle of the wrist camera comes first.
@@ -29,7 +29,7 @@ English · [한국어](plan_KO.md)
 
 ### 3. mirror — following live
 - [ ] Two windows showing real and copy side by side, the difference in numbers
-- [ ] Leader · follower control through the twin: use the `leader_follower` node of [srf-teleop](../../srf-teleop) as it is. Stopping when the two drift apart comes first
+- [ ] Leader · follower control through the twin: use the `leader_follower` node of [srf-teleop](https://github.com/dooboostore-robotics/srf-teleop) as it is. Stopping when the two drift apart comes first
 
 ## Existing code (moved on 2026-12-24)
 
