@@ -170,9 +170,11 @@ void LiveTwin::loop() {
       handle(event);
       if (again && matcher_) rebuild();
     } catch (const std::exception& error) {
+      before_.reset(), after_.reset();  // restart() 나 진짜가 다시 켜지기를 기다린다. 그동안에도 진짜의 상태는 계속 받는다
+      if (!matcher_) first_scans_.clear();
+      failed_ = std::string("멈췄다: ") + error.what();
       std::lock_guard<std::mutex> lock(mutex_);
-      state_.running = false, state_.status = std::string("멈췄다: ") + error.what();
-      return;
+      state_.running = false, state_.status = failed_;
     }
   }
   before_.reset(), after_.reset();
@@ -184,7 +186,7 @@ void LiveTwin::rebuild() {
   const JointState* command = arm_ ? &*arm_ : nullptr;
   before_ = std::make_unique<Copy>(options_, options_.spawn(false, start), *joints_, command, torque_, now_);
   after_ = std::make_unique<Copy>(options_, options_.spawn(true, start), *joints_, command, torque_, now_);
-  compared_.reset();
+  compared_.reset(), failed_.clear();
 }
 
 void LiveTwin::handle(const Event& event) {
@@ -213,7 +215,7 @@ void LiveTwin::handle(const Event& event) {
   } else if (event.joints) {
     const double stamp = event.joints->header.stamp;
     if (joints_ && std::abs(stamp - now_) > 2.0) {  // 진짜가 다시 켜졌거나 시계가 뛰었다
-      matcher_.reset(), first_scans_.clear(), measured_ = {}, arm_.reset(), before_.reset(), after_.reset();
+      matcher_.reset(), first_scans_.clear(), measured_ = {}, arm_.reset(), before_.reset(), after_.reset(), failed_.clear();
     }
     joints_ = event.joints, now_ = stamp;
     both([&](Copy& copy) { copy.advance(now_); });
@@ -226,7 +228,7 @@ void LiveTwin::compare(const JointState& real) {
   LiveState next;
   next.time = now_;
   next.running = after_ != nullptr;
-  next.status = after_ ? "같은 명령으로 움직이는 중" : "진짜가 서 있는 동안 스캔을 모은다 (1 초)";
+  next.status = after_ ? "같은 명령으로 움직이는 중" : !failed_.empty() ? failed_ : "진짜가 서 있는 동안 스캔을 모은다 (1 초)";
   if (after_) {
     // joint_states 는 모터 상태를 읽는 것보다 자주 나온다: 값이 바뀐 것만 견준다
     const auto moved = [&](const std::vector<std::string>& names) {

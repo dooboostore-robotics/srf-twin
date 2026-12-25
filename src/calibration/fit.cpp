@@ -58,6 +58,7 @@ Fit fit(std::span<const Parameter> table, const std::vector<double>& start, std:
     return physics;
   };
   std::vector<double> r = residuals(physics_at(u));
+  if (r.empty()) throw std::runtime_error("맞추기: 녹화와 되튼 로봇이 겹치는 표본이 없다");
   out.replays = 1;
   const double count = static_cast<double>(r.size());
   out.before = squares(r) / count;

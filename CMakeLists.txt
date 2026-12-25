@@ -65,6 +65,7 @@ if(SRF_TWIN_BUILD_TESTS)
   enable_testing()
   add_executable(srf_twin_tests
     tests/test_fit.cpp
+    tests/test_score.cpp
     ${SRF_ENGINE_SOURCE_DIR}/tests/test_main.cpp)
   target_include_directories(srf_twin_tests PRIVATE ${SRF_ENGINE_SOURCE_DIR}/tests)
   target_link_libraries(srf_twin_tests PRIVATE srf_twin::srf_twin)

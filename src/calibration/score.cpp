@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 namespace srf_twin {
@@ -26,6 +27,7 @@ Score score(const Track<JointState>& readings, const Track<Pose2D>& truth, const
     const auto p = fingertip.at(a), q = fingertip.at(b);
     tip.push_back(std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
   }
+  if (count == 0 || truth.empty() || twin.body.empty()) throw std::runtime_error("채점: 녹화 · 참 자세 · 되튼 로봇이 겹치는 표본이 없다");
   out.joint_rms = std::sqrt(sum / count);
   out.tip = spread(std::move(tip));
   const auto real = relative(truth.front().second, truth.back().second), copy = relative(twin.body.front().second, twin.body.back().second);

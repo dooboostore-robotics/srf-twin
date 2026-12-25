@@ -62,7 +62,7 @@ class LiveTwin {
   LiveTwin& operator=(const LiveTwin&) = delete;
 
   [[nodiscard]] LiveState state() const;
-  void restart();  // 복제 둘을 진짜의 지금 자리 · 자세에서 다시 시작한다
+  void restart();  // 복제 둘을 진짜의 지금 자리 · 자세에서 다시 시작한다 (오류로 멈춘 뒤에도)
   void show(Shown shown);
   // 그릴 것이 새로 생길 때마다 (복제 스레드, 60 Hz 까지)
   std::function<void(std::vector<srf_simulator::render::Instance>, std::shared_ptr<const srf_simulator::SimulatorSnapshot>)> draw;
@@ -99,6 +99,7 @@ class LiveTwin {
   srf_engine::msgs::Pose2D measured_;  // 붙은 자리에서 본 몸 (스캔)
   std::optional<srf_engine::msgs::JointState> joints_, arm_, compared_;
   bool torque_ = true;
+  std::string failed_;  // 복제를 세우거나 걷다 난 오류
   double now_ = 0.0, next_draw_ = 0.0;
   std::thread thread_;
 };

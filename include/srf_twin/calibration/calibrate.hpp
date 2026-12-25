@@ -35,6 +35,7 @@ Fit fit_base(const CalibrationSetup& setup, const Recording& recording, const st
 
 struct Calibration {
   std::vector<double> found, sigma;  // 표의 차례. sigma = 불확실도 1σ, 못 가린 값은 보통 폭 그대로
+  double round_trip_sigma = 0.0;     // s, 왕복 (명령 + 상태) 늦음의 1σ. 따로의 sigma 를 더하면 나뉘는 몫까지 두 번 센다
   bool good = false;                 // 거짓 = 잔차가 커서 찾은 값이 녹화를 설명하지 못한다
   std::string report;                // 사람이 읽는 표
 };

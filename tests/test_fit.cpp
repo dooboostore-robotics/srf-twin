@@ -1,5 +1,6 @@
 // 맞추기 계산 (fit)
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "srf_twin/calibration/fit.hpp"
@@ -20,4 +21,11 @@ SRF_TEST(fit_finds_what_the_residuals_show) {
   CHECK(fit.sigma[0] < 0.5 * table[0].spread);
   CHECK_NEAR(table[2].typical, fit.found[2], 1e-6);
   CHECK_NEAR(table[2].spread, fit.sigma[2], 1e-6);
+}
+
+// 견줄 표본이 하나도 없으면 "잘 맞았다" 가 아니라 실패다 (0/0 = NaN 은 어떤 합격선도 넘지 않는다)
+SRF_TEST(fit_without_residuals_fails) {
+  const std::vector<srf_twin::Parameter> table{{"gain", "N·m/rad", 30.0, 4.0, ""}};
+  const auto nothing = [](const std::vector<double>&) { return std::vector<double>{}; };
+  CHECK_THROWS_AS((srf_twin::fit(table, {30.0}, {0}, nothing, 1, 0.1, 1)), std::runtime_error);
 }

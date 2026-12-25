@@ -161,7 +161,8 @@ Calibration conclude(const CalibrationSetup& setup, const Fit& arm, const Fit& b
       for (std::size_t j = i + 1; j < fit->free.size(); ++j)
         if (std::abs(fit->correlation[i][j]) > 0.8) add("  %s ↔ %s  %.2f\n", setup.parameters[fit->free[i]].name, setup.parameters[fit->free[j]].name, fit->correlation[i][j]);
   // 늦음은 합만 안다: 나눈 값은 둘 다 상태 늦음의 폭만큼 모른다
-  add("\n왕복 늦음 (명령 + 상태) %.1f ms ± %.1f — 어떻게 나뉘는지는 가릴 수 없음\n", (out.found[setup.command_delay] + out.found[setup.status_delay]) * 1e3, out.sigma[setup.command_delay] * 1e3);
+  out.round_trip_sigma = out.sigma[setup.command_delay];
+  add("\n왕복 늦음 (명령 + 상태) %.1f ms ± %.1f — 어떻게 나뉘는지는 가릴 수 없음\n", (out.found[setup.command_delay] + out.found[setup.status_delay]) * 1e3, out.round_trip_sigma * 1e3);
   out.sigma[setup.status_delay] = setup.parameters[setup.status_delay].spread;
   out.sigma[setup.command_delay] = std::hypot(out.sigma[setup.command_delay], out.sigma[setup.status_delay]);
   return out;
