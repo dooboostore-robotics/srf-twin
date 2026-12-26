@@ -27,7 +27,7 @@ Mover::State Mover::state() const {
 
 void Mover::start() {
   std::lock_guard<std::mutex> lock(mutex_);
-  state_ = {.moving = true, .stopped = {}}, turning_ = 0.0;
+  state_ = {.moving = true, .stopped = {}};
 }
 
 void Mover::stop() { halt({}); }
@@ -38,17 +38,16 @@ void Mover::halt(std::string why) {
 }
 
 void Mover::scanned(const srf_engine::msgs::LaserScan& scan, double wall) {
-  double ahead = 1e9, behind = 1e9, around = 1e9, left = 1e9, right = 1e9;
+  double ahead = 1e9, behind = 1e9, around = 1e9;
   for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
     const double range = scan.ranges[i], a = scan.angle_min + static_cast<double>(i) * scan.angle_increment;
     if (!std::isfinite(range) || range < std::max<double>(kSelf, scan.range_min) || range > scan.range_max) continue;
     const double x = range * std::cos(a), y = range * std::sin(a);
     around = std::min(around, range);
     if (std::abs(y) < kHalfWidth) (x > 0.0 ? ahead : behind) = std::min(x > 0.0 ? ahead : behind, std::abs(x));
-    if (x > 0.0 && std::abs(x) < 1.0 && std::abs(y) >= kHalfWidth) (y > 0.0 ? left : right) = std::min(y > 0.0 ? left : right, std::abs(y));
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  ahead_ = ahead, behind_ = behind, around_ = around, left_ = left, right_ = right, scanned_at_ = wall;
+  ahead_ = ahead, behind_ = behind, around_ = around, scanned_at_ = wall;
 }
 
 void Mover::looked(const srf_engine::msgs::Image& depth, const CameraModel& camera, double wall) {
@@ -67,6 +66,23 @@ void Mover::looked(const srf_engine::msgs::Image& depth, const CameraModel& came
   if (found.size() >= 20) std::nth_element(found.begin(), found.begin() + 10, found.end()), nearest = found[10];  // 튀는 점 몇 개는 안 본다
   std::lock_guard<std::mutex> lock(mutex_);
   seen_ahead_ = nearest, looked_at_ = wall;
+}
+
+srf_engine::msgs::Twist Mover::steer(const srf_engine::msgs::Twist& wanted, double wall) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  srf_engine::msgs::Twist out;
+  state_ = {};
+  if (wanted.linear.x == 0.0 && wanted.angular.z == 0.0) return out;
+  if (wall - scanned_at_ > kSilence) {
+    state_.stopped = i18n::tr("srf-twin.move.no_scan");
+    return out;
+  }
+  const double ahead = std::min(ahead_, wall - looked_at_ < kSilence ? seen_ahead_ : 1e9);
+  out.linear.x = std::clamp(wanted.linear.x, -kSteerSpeed, kSteerSpeed), out.angular.z = std::clamp(wanted.angular.z, -kSteerTurn, kSteerTurn);
+  if (out.linear.x > 0.0 && ahead < kKeepOut) out.linear.x = 0.0, state_.stopped = i18n::tr("srf-twin.move.blocked_ahead");
+  if (out.linear.x < 0.0 && behind_ < kKeepOut) out.linear.x = 0.0, state_.stopped = i18n::tr("srf-twin.move.blocked_behind");
+  if (out.angular.z != 0.0 && around_ < kHalfWidth) out.angular.z = 0.0, state_.stopped = i18n::tr("srf-twin.move.blocked_around");
+  return out;
 }
 
 srf_engine::msgs::Twist Mover::command(const GuideStep* step, bool settling, double wall) {
@@ -97,17 +113,6 @@ srf_engine::msgs::Twist Mover::command(const GuideStep* step, bool settling, dou
     case Kind::Fast:
       if (around_ < kHalfWidth) return refuse(i18n::tr("srf-twin.move.blocked_around"));
       out.angular.z = kFastTurn;
-      break;
-    case Kind::LookAround:  // 막히면 넓은 쪽으로 돌고, 트이면 간다. ponytail: 안 본 곳을 찾아가지는 않는다 — 구석이 자주 빠지면 frontier 로
-      if (ahead < 0.6 && turning_ == 0.0) turning_ = left_ >= right_ ? 1.0 : -1.0;
-      if (ahead > 0.9) turning_ = 0.0;
-      if (turning_ != 0.0) {
-        if (around_ < kHalfWidth) return refuse(i18n::tr("srf-twin.move.blocked_around"));
-        out.angular.z = turning_ * kTurnSpeed;
-      } else {
-        out.linear.x = kDriveSpeed;
-        out.angular.z = std::clamp(0.5 * (std::min(left_, 1.0) - std::min(right_, 1.0)), -0.25, 0.25);  // 가까운 벽에서 멀어진다
-      }
       break;
     default: break;  // Still
   }

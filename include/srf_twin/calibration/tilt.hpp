@@ -3,6 +3,7 @@
 //   네 쪽으로 기울이면 라이다가 비뚤게 달린 것과 몸의 기울기가 갈리고, 어디를 딛고 기울었는지도 나온다. 각을 맞출 필요는 없다: 드는 동안의 스캔마다 식이 하나씩 생긴다
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "srf_engine/msgs.hpp"
@@ -25,6 +26,9 @@ struct TiltFit {
   std::size_t scans = 0;                         // 바닥이 보인 스캔. 적으면 (< 10) 믿지 않는다
 };
 [[nodiscard]] double tilt_between(const srf_engine::msgs::Vector3& still, const srf_engine::msgs::Vector3& up);  // rad
-[[nodiscard]] TiltFit fit_tilt(const std::vector<TiltScan>& all);
+// 쪽 (TiltScan::way) 마다 바닥이 보인 스캔 수. 시킨 쪽 말고 다른 쪽에서 바닥이 보였으면 그쪽으로 기울인 것이다
+[[nodiscard]] std::array<std::size_t, 4> floor_sides(const std::vector<TiltScan>& all);
+// wheels = 라이다에서 왼 · 오른 바퀴까지 (m, 옆으로). 알면 옆으로 기울일 때 딛는 곳이 거기쯤이라 높이가 갈린다: 모르면 바닥 5 mm 의 물결에도 높이와 딛는 곳이 서로 몇 cm 씩 섞인다
+[[nodiscard]] TiltFit fit_tilt(const std::vector<TiltScan>& all, const std::optional<std::array<double, 2>>& wheels = std::nullopt);
 
 }  // namespace srf_twin

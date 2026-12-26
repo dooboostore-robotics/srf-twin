@@ -70,6 +70,33 @@ SRF_TEST(the_box_gives_the_eye_without_knowing_anything_before) {
   }
 }
 
+SRF_TEST(a_box_put_at_the_wrong_distance_is_noticed) {
+  const srf_twin::CameraModel truth{.width = 640, .height = 360, .fx = 454, .fy = 454, .cx = 322, .cy = 179, .z = 0.103, .pitch = 1.0 * kDegree};
+  const double none[] = {0.003, -0.004, 0.002}, one[] = {0.0, 0.0, 0.05}, all[] = {-0.05, -0.05, -0.05}, lidar[] = {0.003, -0.003, 0.002};  // m, 줄자의 끝에서 · 라이다의 치우침
+  for (const auto* off : {none, one, all}) {
+    std::vector<srf_twin::BoxSpot> spots;
+    for (std::size_t i = 0; i < 3; ++i) {
+      const double said = srf_twin::kBoxSpots[i], real = said + off[i];
+      auto sight = srf_twin::search_sheet(draw(truth, {real, 0.01, 0.0, 0.0, 0.0, 0.0}), said);
+      CHECK(sight.has_value());
+      if (!sight) return;
+      spots.push_back({said, std::move(*sight), srf_twin::nominal_camera(640, 360), {{real + 0.14 + lidar[i], 0.0, 0.0}}});
+      if (i == 0) CHECK(srf_twin::box_distances(spots).empty());  // 한 자리로는 모른다
+    }
+    const auto found = srf_twin::box_distances(spots);
+    CHECK_EQ(std::size_t{3}, found.size());
+    if (found.size() != 3) return;
+    for (std::size_t i = 0; i < 3; ++i) {
+      std::printf("  %.1f m: %.3f, found %.3f±%.3f%s\n", spots[i].distance, spots[i].distance + off[i], found[i].value, found[i].sigma, srf_twin::misplaced(spots[i].distance, found[i]) ? " (misplaced)" : "");
+      CHECK_NEAR(spots[i].distance + off[i], found[i].value, 3.0 * found[i].sigma);
+    }
+    CHECK_EQ(off == none, !srf_twin::misplaced(spots[0].distance, found[0]) && !srf_twin::misplaced(spots[1].distance, found[1]) && !srf_twin::misplaced(spots[2].distance, found[2]));
+    const auto fit = srf_twin::fit_camera(spots);
+    std::printf("  fx %.1f\n", fit.camera.fx);
+    CHECK_NEAR(truth.fx, fit.camera.fx, 0.02 * truth.fx);
+  }
+}
+
 SRF_TEST(the_box_seen_by_both_gives_the_eye_from_the_lidar_and_a_spin_gives_the_axle) {
   srf_engine::msgs::LaserScan scan;
   scan.angle_increment = static_cast<float>(std::numbers::pi / 180.0), scan.range_min = 0.1F, scan.range_max = 5.0F;
@@ -155,6 +182,31 @@ SRF_TEST(the_box_gives_the_size_of_the_wheels) {
   CHECK_NEAR(yaw, fit.heading, 0.2 * kDegree);
 }
 
+SRF_TEST(driving_freely_makes_the_wheels_and_the_axle_better) {
+  const srf_twin::WalkFit truth{{0.0325, 0.0332, 0.288, 1.0 * kDegree, 0, 0, 0, 0, 0}, {srf_twin::Measured{0.063, 0}, srf_twin::Measured{0.002, 0}}};
+  const srf_twin::WalkFit known{{0.0332, 0.0331, 0.296, 0.0, 0.0006, 0.0006, 0.006, 2.5 * kDegree, 0}, {srf_twin::Measured{0.058, 0.005}, srf_twin::Measured{-0.002, 0.005}}};
+  std::vector<srf_twin::Walk> walks;
+  srf_engine::msgs::Pose2D at{0.3, -0.2, 0.5};
+  for (int i = 0; i < 40; ++i) {  // 구불구불. SLAM 은 5 mm · 0.2° 쯤 흔들린다
+    srf_twin::Walk walk{at, {}, {}};
+    const double l = 12.0 + 8.0 * std::sin(1.7 * i), r = i % 4 == 0 ? -l : 12.0 + 8.0 * std::cos(2.3 * i);
+    for (int k = 0; k <= 50; ++k) walk.turns.push_back({l * k / 50.0, r * k / 50.0});
+    at = walk.to = srf_twin::walked(walk, truth);
+    walk.to.x += 0.005 * std::sin(12.9 * i), walk.to.y += 0.005 * std::cos(7.7 * i), walk.to.theta += 0.2 * kDegree * std::sin(5.1 * i);
+    walks.push_back(std::move(walk));
+  }
+  walks[7].to.x += 0.08;  // 한 번 미끄러졌다
+  const auto fit = srf_twin::fit_walks(known, walks);
+  std::printf("  left %.5f±%.5f right %.5f±%.5f separation %.4f±%.4f yaw %.2f±%.2f axle %.4f±%.4f %.4f±%.4f residual %.2f\n", fit.wheels.left, fit.wheels.sigma_left, fit.wheels.right, fit.wheels.sigma_right, fit.wheels.separation, fit.wheels.sigma_separation,
+              fit.wheels.heading / kDegree, fit.wheels.sigma_heading / kDegree, fit.axle[0].value, fit.axle[0].sigma, fit.axle[1].value, fit.axle[1].sigma, fit.wheels.residual);
+  CHECK_NEAR(truth.wheels.left, fit.wheels.left, 1.5e-4);
+  CHECK_NEAR(truth.wheels.right, fit.wheels.right, 1.5e-4);
+  CHECK_NEAR(truth.wheels.separation, fit.wheels.separation, 0.0015);
+  CHECK_NEAR(truth.wheels.heading, fit.wheels.heading, 0.3 * kDegree);
+  CHECK_NEAR(truth.axle[0].value, fit.axle[0].value, 0.002);
+  CHECK_NEAR(truth.axle[1].value, fit.axle[1].value, 0.002);
+}
+
 namespace {
 // 라이다: 높이 17 cm, 1.5° 앞으로 숙이고 1° 옆으로 기울어 달렸다. IMU 는 40° 돌려 달았고 제 z 도 5° 누웠다. 방은 벽까지 2.5 m. way 쪽으로 angle 만큼 기울인 때
 constexpr double kLidarHeight = 0.17, kFeet[] = {0.064, 0.15, 0.12, 0.15};
@@ -189,6 +241,25 @@ SRF_TEST(tilting_the_body_tells_the_height_of_the_lidar) {
   CHECK_NEAR(1.5 * kDegree, fit.pitch, 0.3 * kDegree);
   for (std::size_t i = 0; i < 4; ++i) CHECK_NEAR(kFeet[i], fit.feet[i], 0.03);
   CHECK_EQ(std::size_t{0}, srf_twin::fit_tilt({}).scans);
+  // 왼쪽 0.8 m 에 라이다보다 낮은 물건: 기울여야 보이고, 바닥보다 가깝다
+  auto low = all;
+  for (auto& one : low)
+    for (std::size_t i = 0; one.way == 1 && one.still.x != one.up.x && i < one.scan.ranges.size(); ++i)
+      if (one.scan.ranges[i] < one.before[i] - 0.1F) one.scan.ranges[i] = std::min(one.scan.ranges[i], 0.8F);
+  const auto beside = srf_twin::fit_tilt(low);
+  std::printf("  a low thing beside: height %.4f±%.4f\n", beside.height, beside.sigma_height);
+  CHECK_NEAR(kLidarHeight, beside.height, 0.006);
+  // 물결치는 바닥: 쪽마다 바닥이 몇 mm 씩 높거나 낮다. 바퀴의 자리를 알면 높이가 안 흔들린다
+  const double bump[] = {0.004, -0.005, 0.005, -0.004};
+  for (auto& one : all)
+    for (std::size_t i = 0; i < one.scan.ranges.size(); ++i)
+      if (one.scan.ranges[i] < one.before[i] - 0.1F) {
+        const double tilt = srf_twin::tilt_between(one.still, one.up), high = kLidarHeight * std::cos(tilt) + kFeet[one.way] * std::sin(tilt);
+        one.scan.ranges[i] *= static_cast<float>((high - bump[one.way] * (tilt > 11.0 * kDegree ? 1.0 : -1.0)) / high);
+      }
+  const auto alone = srf_twin::fit_tilt(all), known = srf_twin::fit_tilt(all, std::array{0.14, 0.14});
+  std::printf("  uneven floor: height %.4f±%.4f, with the wheels %.4f±%.4f feet %.3f %.3f\n", alone.height, alone.sigma_height, known.height, known.sigma_height, known.feet[1], known.feet[3]);
+  CHECK(std::abs(known.height - kLidarHeight) < 3.0 * known.sigma_height && std::abs(known.height - kLidarHeight) < 0.012);
 }
 
 SRF_TEST(the_meter_knows_by_itself_when_it_was_tilted_enough) {
@@ -222,7 +293,14 @@ SRF_TEST(the_meter_knows_by_itself_when_it_was_tilted_enough) {
     meter.set(srf_twin::Meter::Task::Tilt, static_cast<double>(way));
     lean(0.0, 60);
     CHECK(!meter.state().tilted);
-    if (way == 0) up_and_down(7.0), CHECK(!meter.state().tilted);  // 덜 기울였다
+    using Again = srf_twin::Meter::Again;
+    if (way == 0) up_and_down(7.0), CHECK(!meter.state().tilted && meter.state().again == Again::More);  // 덜 기울였다
+    if (way == 2) {
+      way = 0, up_and_down(16.0), way = 2, lean(0.0, 60);
+      CHECK(!meter.state().tilted && meter.state().again == Again::OtherWay);  // 뒤로 기울이라는데 앞으로
+      lean(16.0, 25), lean(0.0, 90);
+      CHECK(!meter.state().tilted && meter.state().again == Again::Slower);  // 휙
+    }
     up_and_down(16.0);
     CHECK(meter.state().tilted);
   }

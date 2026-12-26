@@ -69,6 +69,7 @@ add_library(srf_twin STATIC
   src/calibration/sheet_sight.cpp
   src/calibration/tilt.cpp
   src/mirror/live.cpp
+  src/real/guidance.cpp
   src/real/guide.cpp
   src/real/link_delay.cpp
   src/real/mover.cpp

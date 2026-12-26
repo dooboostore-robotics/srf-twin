@@ -14,6 +14,7 @@ namespace srf_twin {
 inline constexpr double kKeepOut = 0.35;     // m, 가는 쪽으로 라이다에서
 inline constexpr double kDriveSpeed = 0.12;  // m/s
 inline constexpr double kTurnSpeed = 0.4;    // rad/s
+inline constexpr double kSteerSpeed = 0.26, kSteerTurn = 0.8;  // m/s · rad/s, 사람이 몰 때의 위쪽: 더 빨리 돌면 지도가 어긋난다
 inline constexpr double kFastTurn = 4.0;     // rad/s, 한계를 잴 때 시키는 것: 로봇이 못 낼 만큼. 로봇의 안전 장치가 깎은 것이 답이다
 
 class Mover {
@@ -28,6 +29,8 @@ class Mover {
   void scanned(const srf_engine::msgs::LaserScan& scan, double wall);
   void looked(const srf_engine::msgs::Image& depth, const CameraModel& camera, double wall);  // camera = 잰 뎁스 눈, 라이다에서
   // 지금 줄 속도. step = 지금의 동작 (없으면 선다), settling = 다 했으니 선다
+  // 사람이 몰 때 (LookAround): 시키는 속도에서 막힌 쪽을 뺀다. 까닭은 state().stopped
+  [[nodiscard]] srf_engine::msgs::Twist steer(const srf_engine::msgs::Twist& wanted, double wall);
   [[nodiscard]] srf_engine::msgs::Twist command(const GuideStep* step, bool settling, double wall);
 
  private:
@@ -35,9 +38,8 @@ class Mover {
   mutable std::mutex mutex_;
   State state_;
   double scanned_at_ = -1e9, looked_at_ = -1e9;
-  double ahead_ = 0.0, behind_ = 0.0, around_ = 0.0, left_ = 0.0, right_ = 0.0;  // m, 빈 거리 (스캔)
+  double ahead_ = 0.0, behind_ = 0.0, around_ = 0.0;  // m, 빈 거리 (스캔)
   double seen_ahead_ = 1e9;                                                       // m, 뎁스로 본 앞 (라이다에서)
-  double turning_ = 0.0;  // 둘러보다가 막혀 돌고 있는 쪽
 };
 
 }  // namespace srf_twin

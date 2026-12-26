@@ -15,7 +15,6 @@ using Kind = GuideStep::Kind;
 namespace {
 constexpr double kPi = std::numbers::pi, kDegree = kPi / 180.0;
 constexpr double kRest = 1.0;       // s, 동작 끝에 이만큼 서 있어야 끝난다: 늦게 따라오는 것까지 녹화에 든다
-constexpr double kHome = 0.5;       // m, 둘러보고 돌아왔다고 보는 거리
 constexpr double kNear = 0.1;       // m, 앞뒤로 갈 때 모자라도 되는 몫
 double distance(const srf_engine::msgs::Pose2D& a, const srf_engine::msgs::Pose2D& b) { return std::hypot(a.x - b.x, a.y - b.y); }
 }  // namespace
@@ -124,7 +123,7 @@ std::string instruction(const GuideStep& step) {
     case Kind::TurnLeft: return i18n::tr(step.handheld ? i18n::tr_later("srf-twin.guide.turn_left_hold") : i18n::tr_later("srf-twin.guide.turn_left_drive"));
     case Kind::TurnRight: return i18n::tr(step.handheld ? i18n::tr_later("srf-twin.guide.turn_right_hold") : i18n::tr_later("srf-twin.guide.turn_right_drive"));
     case Kind::Fast: return i18n::text("srf-twin.guide.fast_drive", step.target);
-    case Kind::LookAround: return step.handheld ? i18n::text("srf-twin.guide.look_around_hold", step.target) : i18n::text("srf-twin.guide.look_around_drive", step.target);
+    case Kind::LookAround: return step.handheld ? i18n::text("srf-twin.guide.look_around_hold", step.target) : i18n::tr("srf-twin.guide.look_around_drive");
   }
   return {};
 }
@@ -168,11 +167,21 @@ void Guide::restart(GuideStep::Part part) {
   current_ = static_cast<std::size_t>(first - steps_.begin()), progress_ = 0.0, reached_ = false, last_time_.reset();
 }
 
+void Guide::restart(std::size_t step) {
+  if (step >= steps_.size()) return;
+  const auto again = [this](std::size_t i) { steps_[i].began.reset(), steps_[i].ended.reset(), steps_[i].done = steps_[i].skipped = false; };
+  again(step), current_ = step;
+  if (steps_[step].part == GuideStep::Part::Drive)
+    while (current_ > 0 && steps_[current_].kind != Kind::Still) --current_;
+  again(current_);
+  progress_ = 0.0, reached_ = false, last_time_.reset();
+}
+
 void Guide::update(double time, const srf_engine::msgs::Pose2D& body, const std::map<std::string, double>& joints) {
   if (finished()) return;
   now_ = time;
   GuideStep& step = steps_[current_];
-  if (step.by_hand()) return;
+  if (step.by_hand() && step.kind != Kind::LookAround) return;
   if (last_time_ && time < *last_time_ - 1.0) last_time_.reset();  // 로봇을 다시 켰다: 이 동작을 처음부터
   if (!last_time_) {
     last_time_ = time, start_ = last_ = rest_ = body, rest_since_ = time, rest_joints_ = joints;
@@ -206,11 +215,7 @@ void Guide::update(double time, const srf_engine::msgs::Pose2D& body, const std:
     case Kind::TurnLeft: done = turned_ / (step.target - 10.0 * kDegree); break;
     case Kind::TurnRight: done = -turned_ / (step.target - 10.0 * kDegree); break;
     case Kind::Fast: done = busy_ / step.target; break;  // 너무 빨라 스캔으로 잡은 자리는 못 믿는다
-    case Kind::LookAround: {  // 사람은 떠난 자리로 돌아와야 한다: 지도가 어긋났는지 그때 안다. twin 은 다니기만 한다 (길을 찾아가지 않는다)
-      const double walked = std::min(1.0, travelled_ / step.target), home = distance(body, start_);
-      done = walked < 1.0 ? 0.9 * walked : !step.handheld || home < kHome ? 1.0 : 0.9;
-      break;
-    }
+    case Kind::LookAround: progress_ = std::min(1.0, travelled_ / step.target); return;  // 얼마나 다녔나만 센다. 지도가 다 됐는지는 사람이 정한다 (confirm)
   }
   progress_ = std::clamp(std::max(progress_, done), 0.0, 1.0);
   reached_ = reached_ || done >= 1.0;

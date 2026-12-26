@@ -20,6 +20,7 @@ struct CameraModel {
   double fx = 0.0, fy = 0.0, cx = 0.0, cy = 0.0;
   std::array<double, 5> distortion{};  // plumb_bob k1 k2 p1 p2 k3
   double x = 0.0, y = 0.0, z = 0.0, roll = 0.0, pitch = 0.0, yaw = 0.0;  // pitch > 0 = 아래를 본다
+  bool operator==(const CameraModel&) const = default;
 };
 
 // 종이 아래 변의 가운데와 선 방향. 각이 모두 0 이면 로봇의 앞에서 로봇을 똑바로 마주 본다

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <numbers>
 #include <utility>
 
@@ -19,11 +20,14 @@ constexpr double kPi = std::numbers::pi, kDegree = kPi / 180.0;
 constexpr double kEvery = 0.1;         // s, 영상을 이보다 자주 보지 않는다
 constexpr std::size_t kRestLooks = 8;  // 멈춘 자리마다 이만큼 본다
 constexpr std::size_t kScans = 20;     // 상자의 자리마다 스캔 이만큼의 평균
+constexpr double kSettled = 1.0;       // s, 상자는 이만큼 가만히 있어야 놓은 것이다
 constexpr double kStill = 0.01;        // rad, 관절이 이보다 덜 돌았으면 서 있다
 constexpr std::size_t kLeans = 25;     // IMU 를 이만큼 듣고 바로 선 때를 정한다
 constexpr double kRoom = 0.8;          // m, 기울일 쪽은 이만큼은 비어 있어야 한다
 constexpr double kAround = 0.05;       // s, 스캔의 앞뒤로 이만큼의 IMU
 constexpr double kWindow = 0.3;        // s, 속도는 이만큼의 평균
+constexpr double kWalk = 0.4, kWalkTurn = 0.8;  // m · rad, 자유롭게 모는 동안 이만큼씩 토막 낸다
+constexpr std::size_t kWalks = 150, kViews = 60;  // 요즘 토막 · 뎁스 이만큼만 (한 번 맞추는 데 걸리는 시간)
 constexpr double kMoved = 0.3;         // rad, 멈춘 자리 사이에 이만큼은 돌아야 움직인 것이다
 
 double wall() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -56,18 +60,45 @@ double largest_change(const std::map<std::string, double>& a, const std::map<std
 }
 }  // namespace
 
+std::vector<Measured> box_distances(const std::vector<BoxSpot>& spots) {
+  // 라이다의 거리 = 카메라까지 + 초점거리 × (종이의 거리 / 그 거리를 낸 초점거리). 직선 하나
+  constexpr double kLidar = 0.008;  // m, 라이다가 한 자리에서 치우치는 만큼 (1σ)
+  std::vector<double> small, far;
+  double low = 1e9, high = -1e9;
+  for (const auto& spot : spots) {
+    if (spot.lidar.empty()) return {};
+    small.push_back(spot.sight.pose.x / spot.camera.fx), far.push_back(middle(spot.lidar).x);
+    low = std::min(low, far.back()), high = std::max(high, far.back());
+  }
+  if (spots.size() < 2 || high - low < 0.2) return {};
+  const double n = static_cast<double>(spots.size());
+  double mean_small = 0.0, mean_far = 0.0, across = 0.0, both = 0.0;
+  for (std::size_t i = 0; i < spots.size(); ++i) mean_small += small[i] / n, mean_far += far[i] / n;
+  for (std::size_t i = 0; i < spots.size(); ++i) across += std::pow(small[i] - mean_small, 2), both += (small[i] - mean_small) * (far[i] - mean_far);
+  if (across <= 0.0 || both <= 0.0) return {};
+  std::vector<Measured> out;
+  for (const double one : small) out.push_back({both / across * one, kLidar * one / std::sqrt(across)});
+  return out;
+}
+
+bool misplaced(double said, const Measured& found) { return std::abs(found.value - said) > std::max(0.02, 2.5 * found.sigma); }
+
 CameraFit fit_camera(const std::vector<BoxSpot>& spots) {
   // 카메라 7 개 (fx fy cx cy roll pitch z) 다음에 자리마다 6 개 (앞 · 옆 · 비스듬함 · 바닥 높이 · 기울기 둘)
   constexpr std::size_t kCamera = 7, kSpot = 6;
   const auto& first = spots.front();
   const CameraModel& seen_by = first.camera;
   // 시작: 첫 자리의 거리로 화각을, 종이 아래 변의 높이로 카메라의 높이를 어림한다
-  const double focal = seen_by.fx * first.distance / first.sight.pose.x, height = seen_by.z - first.sight.pose.z;
+  const auto found = box_distances(spots);
+  bool tape = true;
+  for (std::size_t i = 0; i < found.size(); ++i) tape = tape && !misplaced(spots[i].distance, found[i]);
+  const double focal = seen_by.fx * (tape ? first.distance : found.front().value) / first.sight.pose.x, height = seen_by.z - first.sight.pose.z;
   std::vector<double> start{focal, focal, 0.5 * (seen_by.width - 1), 0.5 * (seen_by.height - 1), 0.0, 0.0, height};
   std::vector<double> spread{0.3 * focal, 0.3 * focal, 0.03 * seen_by.width, 0.03 * seen_by.width, 10.0 * kDegree, 15.0 * kDegree, 0.3};
-  for (const auto& spot : spots) {
-    start.insert(start.end(), {spot.distance, spot.sight.pose.y, spot.sight.pose.yaw, 0.0, 0.0, 0.0});
-    spread.insert(spread.end(), {kTape, 0.1, 10.0 * kDegree, 0.002, 0.5 * kDegree, 0.5 * kDegree});
+  for (std::size_t i = 0; i < spots.size(); ++i) {
+    const auto& spot = spots[i];
+    start.insert(start.end(), {tape ? spot.distance : found[i].value, spot.sight.pose.y, spot.sight.pose.yaw, 0.0, 0.0, 0.0});
+    spread.insert(spread.end(), {tape ? kTape : found[i].sigma, 0.1, 10.0 * kDegree, 0.002, 0.5 * kDegree, 0.5 * kDegree});
   }
   const auto camera_at = [&](const std::vector<double>& p) { return CameraModel{.width = seen_by.width, .height = seen_by.height, .fx = p[0], .fy = p[1], .cx = p[2], .cy = p[3], .z = p[6], .roll = p[4], .pitch = p[5]}; };
   const auto solved = least_squares(start, spread, [&](const std::vector<double>& p, std::vector<double>& r) {
@@ -178,6 +209,35 @@ WheelFit fit_wheels(double radius, double separation, const std::vector<WheelLeg
   return {solved.found[0], solved.found[1], solved.found[2], solved.found[3], sigma(0), sigma(1), sigma(2), sigma(3), solved.residual};
 }
 
+Pose2D walked(const Walk& walk, const WalkFit& at) {
+  const Pose2D axle{at.axle[0].value, at.axle[1].value, -at.wheels.heading};  // 라이다에서 본 로봇: 가운데와 곧게 가는 쪽
+  return compose(compose(compose(walk.from, axle), roll(walk.turns, at.wheels.left, at.wheels.right, at.wheels.separation)), inverse_of(axle));
+}
+
+WalkFit fit_walks(const WalkFit& known, const std::vector<Walk>& walks) {
+  const auto& w = known.wheels;
+  const auto fit_at = [&](const std::vector<double>& p) {
+    WalkFit out = known;
+    out.wheels.left = p[0], out.wheels.right = p[1], out.wheels.separation = p[2], out.wheels.heading = p[3], out.axle[0].value = p[4], out.axle[1].value = p[5];
+    return out;
+  };
+  const auto solved = least_squares({w.left, w.right, w.separation, w.heading, known.axle[0].value, known.axle[1].value}, {w.sigma_left, w.sigma_right, w.sigma_separation, w.sigma_heading, known.axle[0].sigma, known.axle[1].sigma}, [&](const std::vector<double>& p, std::vector<double>& r) {
+    const auto at = fit_at(p);
+    for (const auto& walk : walks) {
+      const Pose2D there = walked(walk, at);
+      const double gone = std::hypot(walk.to.x - walk.from.x, walk.to.y - walk.from.y), spun = std::abs(roll(walk.turns, w.left, w.right, w.separation).theta);
+      const double off = std::hypot(0.012, 0.01 * gone);  // SLAM 이 한 자리에서 흔들리는 만큼과 미끄러짐
+      r.push_back((there.x - walk.to.x) / off), r.push_back((there.y - walk.to.y) / off);
+      r.push_back(wrap(there.theta - walk.to.theta) / std::hypot(0.5 * kDegree, 0.005 * spun));
+    }
+  }, 8);
+  const auto sigma = [&](std::size_t i) { return std::sqrt(solved.covariance[i][i]) * std::max(1.0, solved.residual); };
+  WalkFit out = fit_at(solved.found);
+  out.wheels.sigma_left = sigma(0), out.wheels.sigma_right = sigma(1), out.wheels.sigma_separation = sigma(2), out.wheels.sigma_heading = sigma(3), out.wheels.residual = solved.residual;
+  out.axle[0].sigma = sigma(4), out.axle[1].sigma = sigma(5);
+  return out;
+}
+
 Meter::Meter(RealRobot& robot) : robot_(robot), node_(robot.context(), "twin_calibration") {
   node_.subscribe<srf_engine::msgs::JointState>(srf_engine::JOINT_STATES_TOPIC_NAME, [this](const auto& m) { turned(m); });
   for (const char* topic : {"imu", "imu/data"}) node_.subscribe<srf_engine::msgs::Imu>(topic, [this](const auto& m) { leaned(m); }, srf_engine::QOS_SENSOR_DATA);
@@ -200,10 +260,15 @@ Meter::State Meter::state() const {
 void Meter::set(Task task, double distance) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (task == task_ && distance == distance_) return;
-  if (task == Task::Drive) rest_.reset(), resting_.reset(), turns_.clear(), leg_turned_ = 0.0;  // 그동안 상자나 로봇을 옮겼을 수 있다
+  if (task == Task::Drive && task_ == Task::Drive) {  // 이어지는 움직임
+    distance_ = distance;
+    return;
+  }
+  if (task == Task::Drive) rest_.reset(), resting_.reset(), turns_.clear(), spinning_.clear(), first_distance_.reset(), leg_turned_ = 0.0;  // 그동안 상자나 로봇을 옮겼을 수 있다
   last_.reset(), state_.seen = false, state_.lines.clear(), state_.box.reset(), state_.scan_box.reset();  // 앞 일의 어림 카메라를 끌고 가지 않는다
   if (task == Task::Tilt) up_ = {}, leans_ = 0, leaned_.clear(), leaning_.reset(), before_.clear(), most_ = 0.0, std::erase_if(tilts_, [distance](const TiltScan& one) { return one.way == static_cast<std::size_t>(distance); });
-  speeds_.clear(), state_.tilt.reset(), state_.tilted = state_.tight = false;
+  if (task == Task::Free) rolled_.clear(), walk_from_.reset(), walks_.clear(), state_.walks = 0, before_walks_ = body(), last_body_.reset(), leg_turned_ = 0.0;
+  speeds_.clear(), state_.tilt.reset(), state_.tilted = state_.tight = false, state_.again = Again::No;
   state_.placed = false, task_ = task, distance_ = distance, viewed_ = 0.0, lidar_.clear();
 }
 
@@ -213,7 +278,12 @@ bool Meter::keep() {
   std::erase_if(spots_, [this](const BoxSpot& spot) { return spot.distance == distance_; });
   last_->lidar = lidar_;
   spots_.push_back(*last_), state_.spots = spots_.size();
+  const double before = kept_focal_;
   measure_camera(spots_), kept_focal_ = camera_->fx;
+  if (!legs_.empty() && before > 0.0) {  // 한 자리만 다시 쟀다: 그 전의 눈으로 본 거리들을 새 눈으로 (앞으로의 거리는 초점거리에 비례한다)
+    for (auto& leg : legs_) leg.from.x *= kept_focal_ / before, leg.to.x *= kept_focal_ / before;
+    measure_drive();
+  }
   if (far_) views_.push_back(*far_), measure_depth();
   return true;
 }
@@ -228,6 +298,52 @@ void Meter::forget_limit() {
   std::lock_guard<std::mutex> lock(mutex_);
   speeds_.clear();
   for (const char* name : {"speed_max", "turn_max"}) state_.values.erase(name);
+}
+
+std::optional<WalkFit> Meter::body() const {
+  const auto& v = state_.values;
+  for (const char* name : {"wheel_left", "wheel_right", "separation", "heading", "axle_x", "axle_y"}) if (!v.contains(name)) return std::nullopt;
+  if (state_.left_wheel.empty() || state_.right_wheel.empty()) return std::nullopt;
+  const auto &l = v.at("wheel_left"), &r = v.at("wheel_right"), &s = v.at("separation"), &h = v.at("heading");
+  return WalkFit{{l.value, r.value, s.value, h.value, l.sigma, r.sigma, s.sigma, h.sigma, 0.0}, {v.at("axle_x"), v.at("axle_y")}};
+}
+
+void Meter::placed(double stamp, const Pose2D& lidar) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (task_ != Task::Free || !before_walks_ || rolled_.empty() || rolled_.back().first < stamp || rolled_.front().first > stamp) return;  // 그때까지의 바퀴가 아직 안 왔다: 다음에 또 준다
+  if (walk_from_ && stamp <= walk_from_->first) return;
+  const auto at = [&](double when) {
+    const auto after = std::lower_bound(rolled_.begin(), rolled_.end(), when, [](const auto& one, double t) { return one.first < t; });
+    if (after == rolled_.begin()) return after->second;
+    const auto& [t0, a] = *(after - 1);
+    const double k = (when - t0) / (after->first - t0);
+    return WheelTurn{a.left + k * (after->second.left - a.left), a.right + k * (after->second.right - a.right)};
+  };
+  const auto start = [&] {
+    walk_from_.emplace(stamp, lidar);
+    while (rolled_.size() > 2 && rolled_[1].first < stamp) rolled_.pop_front();
+  };
+  if (!walk_from_ || walk_from_->first < rolled_.front().first) return start();
+  Walk walk{walk_from_->second, lidar, {at(walk_from_->first)}};
+  const auto far = [](const WheelTurn& a, const WheelTurn& b) { return std::max(std::abs(a.left - b.left), std::abs(a.right - b.right)); };
+  for (const auto& [t, turn] : rolled_)
+    if (t > walk_from_->first && t < stamp && far(turn, walk.turns.back()) > 0.05) walk.turns.push_back(turn);
+  walk.turns.push_back(at(stamp));
+  const auto known = body().value_or(*before_walks_);
+  const Pose2D moved = roll(walk.turns, known.wheels.left, known.wheels.right, known.wheels.separation), there = walked(walk, known);
+  const double gone = std::hypot(moved.x, moved.y), off = std::hypot(there.x - lidar.x, there.y - lidar.y), twist = std::abs(wrap(there.theta - lidar.theta));
+  if (off > 0.1 + 0.1 * gone || twist > 10.0 * kDegree + 0.1 * std::abs(moved.theta)) return start();  // 바퀴가 모르는 움직임: 들어 옮겼거나 (자리를 놓쳤다 찾았거나) 지도가 고쳐졌다
+  if (walk.turns.size() == 2 && far(walk.turns[0], walk.turns[1]) < 0.02) return start();  // 서 있었다
+  if (gone < kWalk && std::abs(moved.theta) < kWalkTurn) return;
+  walks_.push_back(std::move(walk)), ++state_.walks;
+  if (walks_.size() > kWalks) walks_.erase(walks_.begin());
+  start();
+  if (state_.walks % 5 != 0) return;
+  const auto fit = fit_walks(*before_walks_, walks_);
+  auto& values = state_.values;
+  const auto& w = fit.wheels;
+  values["wheel_left"] = {w.left, w.sigma_left}, values["wheel_right"] = {w.right, w.sigma_right}, values["separation"] = {w.separation, w.sigma_separation}, values["heading"] = {w.heading, w.sigma_heading};
+  values["axle_x"] = fit.axle[0], values["axle_y"] = fit.axle[1];
 }
 
 void Meter::commanded(bool moving) {
@@ -256,7 +372,9 @@ void Meter::scanned(const srf_engine::msgs::LaserScan& scan) {
   scan_ = scan, rate_ = 0.0;
   if (task_ == Task::Camera && last_ && state_.seen) {
     state_.scan_box = box_in_scan(scan, {distance_, state_.box ? state_.box->y : 0.0, 0.0});
-    if (state_.scan_box && lidar_.size() < kScans) lidar_.push_back(*state_.scan_box);
+    if (state_.scan_box && !lidar_.empty() && std::hypot(state_.scan_box->x - middle(lidar_).x, state_.scan_box->y - middle(lidar_).y) > 0.02) lidar_.clear();  // 옮기는 중이다
+    if (state_.scan_box) lidar_.push_back(*state_.scan_box);
+    if (lidar_.size() > kScans) lidar_.erase(lidar_.begin());
   }
   if (task_ == Task::Tilt && leans_ >= kLeans) {
     if (before_.empty() || (most_ < 0.1 && state_.tilt && *state_.tilt < 0.03)) {  // 아직 바로 서 있다
@@ -268,13 +386,13 @@ void Meter::scanned(const srf_engine::msgs::LaserScan& scan) {
     }
     else if (!leaning_ && state_.tilt && *state_.tilt > 0.1 && tilts_.size() < 400) leaning_ = TiltScan{static_cast<std::size_t>(distance_), still_, {}, scan, before_};
   }
-  if (!body || task_ != Task::Drive) return;
+  if (!body || (task_ != Task::Drive && task_ != Task::Free)) return;
   Pose2D now{body->translation.x, body->translation.y, 2.0 * std::atan2(body->rotation.z, body->rotation.w)};
   if (last_body_) {
     const double turn = wrap(now.theta - last_body_->theta);
     now.theta = last_body_->theta + turn, leg_turned_ += turn;  // 감은 것까지
     if (passed > 0.0 && passed < 0.5) rate_ = turn / passed;
-    if (std::abs(turn) > 1.0 * kDegree && spinning_.size() < 400) spinning_.push_back(now);
+    if (task_ == Task::Drive && std::abs(turn) > 1.0 * kDegree && spinning_.size() < 400) spinning_.push_back(now);
   }
   last_body_ = now;
 }
@@ -299,11 +417,24 @@ void Meter::leaned(const srf_engine::msgs::Imu& imu) {
     leaning_.reset();
   }
   state_.tilt = tilt_between(still_, up_), most_ = std::max(most_, *state_.tilt);
-  if (state_.tilted || most_ < kTiltEnough || *state_.tilt > 0.05) return;
-  const auto fit = fit_tilt(tilts_);
+  if (*state_.tilt > 0.1) state_.again = Again::No;
+  if (state_.tilted || most_ < 0.1 || *state_.tilt > 0.05) return;
+  if (most_ < kTiltEnough) {
+    state_.again = Again::More, most_ = 0.0;
+    return;
+  }
+  std::optional<std::array<double, 2>> wheels;
+  if (const auto wide = state_.values.find("separation"), aside = state_.values.find("axle_y"); wide != state_.values.end() && aside != state_.values.end())
+    wheels = {0.5 * wide->second.value + aside->second.value, 0.5 * wide->second.value - aside->second.value};
+  const auto fit = fit_tilt(tilts_, wheels);
   if (const auto way = static_cast<std::size_t>(distance_); fit.seen[way] < 5) {  // 바닥을 못 봤다: 이쪽은 다시
+    std::vector<TiltScan> mine;
+    std::copy_if(tilts_.begin(), tilts_.end(), std::back_inserter(mine), [way](const TiltScan& one) { return one.way == way; });
+    const auto sides = floor_sides(mine);
+    const auto leaned = std::count_if(mine.begin(), mine.end(), [](const TiltScan& one) { return tilt_between(one.still, one.up) > 0.12; });
+    state_.again = state_.tight ? Again::NoFloor : *std::max_element(sides.begin(), sides.end()) > std::max<std::size_t>(1, 2 * sides[way]) ? Again::OtherWay : leaned < 5 ? Again::Slower : Again::NoFloor;
     std::erase_if(tilts_, [way](const TiltScan& one) { return one.way == way; });
-    leans_ = 0, before_.clear(), leaning_.reset(), most_ = 0.0, state_.tight = true;
+    leans_ = 0, before_.clear(), leaning_.reset(), most_ = 0.0;
     return;
   }
   state_.tilted = true;
@@ -311,6 +442,12 @@ void Meter::leaned(const srf_engine::msgs::Imu& imu) {
   state_.values["lidar_z"] = {fit.height, fit.sigma_height}, state_.values["lidar_roll"] = {fit.roll, fit.sigma_tilt}, state_.values["lidar_pitch"] = {fit.pitch, fit.sigma_tilt};
   const double wide = 2.0 * fit.sigma_feet;  // 딛는 곳에서 딛는 곳까지. 높이가 틀리면 양쪽이 같이 틀린다
   if (wide < 0.08) state_.values["base_length"] = {fit.feet[0] + fit.feet[2], wide}, state_.values["base_width"] = {fit.feet[1] + fit.feet[3], wide};
+}
+
+void Meter::forget_leg(double way) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::erase_if(legs_, [way](const Leg& leg) { return leg.way == way; });
+  state_.legs = legs_.size();
 }
 
 void Meter::forget_tilt() {
@@ -321,11 +458,12 @@ void Meter::forget_tilt() {
 
 void Meter::feel(const srf_engine::msgs::Image& depth) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if ((task_ != Task::Camera && task_ != Task::Drive) || std::abs(depth.header.stamp - scan_.header.stamp) > 0.2) return;
+  if ((task_ != Task::Camera && task_ != Task::Drive && task_ != Task::Free) || std::abs(depth.header.stamp - scan_.header.stamp) > 0.2) return;
   far_ = depth_view(depth, scan_, rate_), depth_size_ = {static_cast<int>(depth.width), static_cast<int>(depth.height)};
-  if (!far_ || task_ != Task::Drive || std::abs(leg_turned_ - viewed_) < 15.0 * kDegree || views_.size() >= 40) return;
-  viewed_ = leg_turned_, views_.push_back(*far_);
-  if (views_.size() % 4 == 0) measure_depth();
+  if (!far_ || task_ == Task::Camera || std::abs(leg_turned_ - viewed_) < 15.0 * kDegree || (task_ == Task::Drive && views_.size() >= 40)) return;
+  viewed_ = leg_turned_, views_.push_back(*far_), ++looked_;
+  if (views_.size() > kViews) views_.erase(views_.begin());
+  if (looked_ % (task_ == Task::Free ? 8 : 4) == 0) measure_depth();
 }
 
 void Meter::measure_depth() {
@@ -336,7 +474,7 @@ void Meter::measure_depth() {
 
 void Meter::turned(const srf_engine::msgs::JointState& joints) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (task_ != Task::Drive && task_ != Task::Limit) return;
+  if (task_ != Task::Drive && task_ != Task::Limit && task_ != Task::Free) return;
   Joints& now = joints_;
   for (std::size_t i = 0; i < std::min(joints.name.size(), joints.position.size()); ++i) now[joints.name[i]] = joints.position[i];
   if (now.empty()) return;
@@ -345,6 +483,16 @@ void Meter::turned(const srf_engine::msgs::JointState& joints) {
     auto sorted = delays_;
     std::sort(sorted.begin(), sorted.end());
     state_.values["delay"] = {sorted[sorted.size() / 2], sorted.size() > 1 ? 0.5 * (sorted.back() - sorted.front()) : 0.5 * sorted[0]};
+  }
+  if (task_ == Task::Free) {
+    const auto left = now.find(state_.left_wheel), right = now.find(state_.right_wheel);
+    const double stamp = joints.header.stamp;
+    if (left == now.end() || right == now.end()) return;
+    if (!rolled_.empty() && stamp < rolled_.back().first) rolled_.clear(), walk_from_.reset();  // 로봇을 다시 켰다
+    if (!rolled_.empty() && stamp == rolled_.back().first) return;
+    rolled_.emplace_back(stamp, WheelTurn{rolls_[state_.left_wheel] * left->second, rolls_[state_.right_wheel] * right->second});
+    if (rolled_.size() > 20000) rolled_.pop_front();
+    return;
   }
   if (task_ == Task::Limit) {
     const auto left = now.find(state_.left_wheel), right = now.find(state_.right_wheel);
@@ -373,7 +521,7 @@ void Meter::turned(const srf_engine::msgs::JointState& joints) {
 void Meter::look(const srf_engine::msgs::Image& image) {
   std::lock_guard<std::mutex> lock(mutex_);
   const double now = wall();
-  if (task_ == Task::None || now - looked_at_ < kEvery) return;
+  if (task_ == Task::None || task_ == Task::Free || now - looked_at_ < kEvery) return;
   const GrayImage gray = gray_of(image);
   if (gray.width == 0 || (camera_ && gray.width != camera_->width)) return;
   looked_at_ = now;
@@ -404,7 +552,8 @@ void Meter::look(const srf_engine::msgs::Image& image) {
   if (task_ == Task::Camera && kept_focal_ > 0.0) at.x *= kept_focal_ / camera.fx, at.y *= kept_focal_ / camera.fx;
   state_.box = Pose2D{at.x, at.y, at.yaw};
   // 첫 자리는 화각을 모르니 사람을 믿는다 (라이다에 걸리면 그것으로 본다). 다음부터는 잰 화각으로 거리를 안다
-  if (task_ == Task::Camera) state_.placed = (kept_focal_ == 0.0 || std::abs(at.x - distance_) < 0.2 * distance_) && (!state_.scan_box || std::abs(state_.scan_box->x - distance_) < 0.3);
+  if (task_ == Task::Camera && std::abs(at.x - settled_x_) > 0.02 * at.x) settled_x_ = at.x, settled_at_ = now, lidar_.clear();  // 아직 옮기는 중이다
+  if (task_ == Task::Camera) state_.placed = now - settled_at_ > kSettled && (kept_focal_ == 0.0 || std::abs(at.x - distance_) < 0.2 * distance_) && (!state_.scan_box || std::abs(state_.scan_box->x - distance_) < 0.3);
   last_ = BoxSpot{distance_, std::move(*sight), camera, {}};
 
   if (task_ == Task::Camera) {
@@ -424,13 +573,17 @@ void Meter::look(const srf_engine::msgs::Image& image) {
   if (resting_->boxes.size() < kRestLooks) return;
   if (rest_ && largest_change(resting_->joints, rest_->joints) < kMoved) return;
   if (rest_) {
-    legs_.push_back({middle(rest_->boxes), middle(resting_->boxes), turns_, leg_turned_}), state_.legs = legs_.size();
+    legs_.push_back({middle(rest_->boxes), middle(resting_->boxes), turns_, leg_turned_, distance_}), state_.legs = legs_.size();
     measure_drive();
   }
   rest_ = resting_, turns_ = {resting_->joints}, leg_turned_ = viewed_ = 0.0;
 }
 
 void Meter::measure_camera(const std::vector<BoxSpot>& spots) {
+  state_.moved.clear();
+  if (const auto found = box_distances(spots); !found.empty())
+    for (std::size_t i = 0; i < spots.size(); ++i)
+      if (misplaced(spots[i].distance, found[i])) state_.moved[spots[i].distance] = found[i].value;
   const auto fit = fit_camera(spots);
   camera_ = fit.camera;
   auto& values = state_.values;
@@ -450,6 +603,8 @@ void Meter::measure_drive() {
   if (const auto found = fit_axle(spinning_)) {
     axle = *found;
     values["axle_x"] = {axle[0], 0.005}, values["axle_y"] = {axle[1], 0.005};
+  } else if (values.contains("axle_x")) {  // 앞뒤로 가기만 다시 쟀다
+    axle = {values["axle_x"].value, values["axle_y"].value};
   }
   // 바퀴 찾기: 앞으로 갈 때 돈 관절. 앞으로 구르는 쪽을 + 로 하고, 왼쪽으로 돌 때 뒤로 구른 것이 왼 바퀴다
   const Leg *straight = nullptr, *spin = nullptr;

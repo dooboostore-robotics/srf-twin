@@ -18,8 +18,8 @@ struct GuideStep {
   // 한 때 (메시지의 시각, s): 녹화에서 이 동작을 꺼내 쓴다
   std::optional<double> began{}, ended{};
   bool done = false, skipped = false;
-  // 스스로 못 해서 부탁하는 일. 다 했는지는 사람이 알리거나 (상자) 감각으로 안다 (기울이기) → Guide::confirm
-  [[nodiscard]] bool by_hand() const { return kind <= Kind::TiltRight; }
+  // 사람이 하는 일. 다 했는지는 사람이 알리거나 (상자 · 지도) 감각으로 안다 (기울이기) → Guide::confirm
+  [[nodiscard]] bool by_hand() const { return kind <= Kind::TiltRight || kind == Kind::LookAround; }
   [[nodiscard]] bool tilts() const { return kind >= Kind::TiltForward && kind <= Kind::TiltRight; }
 };
 
@@ -41,6 +41,7 @@ class Guide {
   void skip();
   void restart();  // 처음부터
   void restart(GuideStep::Part part);  // 이것만 다시. 끝나면 아직 안 한 동작으로 간다
+  void restart(std::size_t step);      // 이 동작 하나만 다시. 바퀴를 재는 움직임은 먼저 서서 상자를 본다 (Still)
 
   [[nodiscard]] const std::vector<GuideStep>& steps() const { return steps_; }
   [[nodiscard]] std::size_t current() const { return current_; }  // steps().size() = 다 했다
