@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include "srf_twin/calibration/least_squares.hpp"
+
 namespace srf_twin {
 
 namespace {
@@ -14,26 +16,6 @@ using Matrix = std::vector<std::vector<double>>;
 constexpr double kStep = 0.8;          // 유한 차분 걸음 (폭의 몫): 넓게 시작해 (바닥 미끄러짐의 잔떨림을 넘는다) 더 못 가면 줄인다
 constexpr double kSigmaScale = 2.5;    // 조율 씨에서 오차/σ 의 RMS 가 2.5: 모델이 꺾인 곳 (정지 마찰) 이 많아 선형 어림의 σ 는 작다
 constexpr double kSamplesPerFact = 400;  // 잇단 잔차는 서로 비슷하다 (한 동작의 어긋남이 여러 표본에 걸린다). 조율 씨 101–103 에서 20 이면 오차/σ 의 RMS 가 5.4 라 그 제곱쯤 키웠다
-
-Matrix inverse(Matrix a) {
-  const std::size_t n = a.size();
-  Matrix out(n, std::vector<double>(n));
-  for (std::size_t i = 0; i < n; ++i) out[i][i] = 1.0;
-  for (std::size_t i = 0; i < n; ++i) {
-    std::size_t pivot = i;
-    for (std::size_t k = i + 1; k < n; ++k) if (std::abs(a[k][i]) > std::abs(a[pivot][i])) pivot = k;
-    if (std::abs(a[pivot][i]) < 1e-12) throw std::runtime_error("맞추기: 역행렬이 없다");
-    std::swap(a[i], a[pivot]), std::swap(out[i], out[pivot]);
-    const double by = a[i][i];
-    for (std::size_t j = 0; j < n; ++j) a[i][j] /= by, out[i][j] /= by;
-    for (std::size_t k = 0; k < n; ++k) {
-      if (k == i || a[k][i] == 0.0) continue;
-      const double f = a[k][i];
-      for (std::size_t j = 0; j < n; ++j) a[k][j] -= f * a[i][j], out[k][j] -= f * out[i][j];
-    }
-  }
-  return out;
-}
 
 double squares(const std::vector<double>& r) {
   double sum = 0.0;

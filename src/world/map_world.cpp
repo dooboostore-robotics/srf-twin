@@ -1,7 +1,10 @@
 #include "srf_twin/world/map_world.hpp"
 
+#include <QImage>
+
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -161,6 +164,43 @@ MapWorld::MapWorld(const std::string& ply) {
     g->group = srf_simulator::kCollisionGroup;  // 광선은 위의 면에 맞는다
   }
   physics.changed();
+}
+
+srf_simulator::ObjectConfig MapWorld::object(const std::string& name, const std::string& directory) const {
+  srf_simulator::ObjectConfig out;
+  out.name = name, out.contact_shadow = srf_simulator::ContactShadow::None;
+  const auto surface = [&](const srf_simulator::render::Instance& drawn, const std::string& part, bool floor_only) {
+    const auto& texture = *drawn.material.texture;
+    const auto file = std::filesystem::path(directory) / "textures" / (name + "_" + part + ".png");
+    std::filesystem::create_directories(file.parent_path());
+    if (!QImage(texture.rgba.data(), texture.width, texture.height, texture.width * 4, QImage::Format_RGBA8888).save(QString::fromStdString(file.string()))) throw std::runtime_error(file.string() + ": 쓰지 못했다");
+    auto mesh = std::make_shared<srf_simulator::Mesh>();
+    for (std::size_t t = 0; t < drawn.mesh->positions.size(); ++t) {
+      const auto& at = drawn.mesh->positions[t];
+      if (floor_only && std::any_of(at.begin(), at.end(), [](const auto& p) { return std::abs(p.z) > 0.05F; })) continue;
+      for (std::size_t k = 0; k < 3; ++k) {
+        const auto& n = drawn.mesh->normals[t][k];
+        mesh->indices.push_back(static_cast<std::uint32_t>(mesh->positions.size()));
+        mesh->positions.push_back({at[k].x, at[k].y, at[k].z > -0.05F ? std::max(at[k].z, 0.004F) : at[k].z});  // 잰 바닥은 몇 mm 출렁인다: 세상의 바닥 (z = 0, 흰색) 이 뚫고 보이지 않게
+        mesh->normals.push_back({n.x, n.y, n.z}), mesh->uvs.push_back({drawn.mesh->uvs[t][k].u, drawn.mesh->uvs[t][k].v});
+      }
+    }
+    if (mesh->indices.empty()) return;
+    srf_simulator::SolidPart solid;
+    solid.shape = srf_simulator::SolidShape::Mesh, solid.mesh = std::move(mesh), solid.collides = false, solid.scan_mesh = !floor_only;
+    solid.color = {1.0, 1.0, 1.0}, solid.surface.texture = file.string(), solid.surface.roughness = 0.9, solid.emission = drawn.material.emissive;
+    out.parts.emplace_back(part, std::move(solid));
+  };
+  surface(seen_.front(), "seen", false);
+  if (!filled_.empty()) surface(filled_.front(), "guessed_floor", true);
+  for (std::size_t i = 0; i < boxes_.size(); ++i) {
+    const auto& box = boxes_[i];
+    srf_simulator::SolidPart part;
+    part.x = 0.5 * (box.low[0] + box.high[0]), part.y = 0.5 * (box.low[1] + box.high[1]), part.a = 0.5 * (box.high[0] - box.low[0]), part.b = 0.5 * (box.high[1] - box.low[1]);
+    part.z0 = box.low[2], part.height = box.high[2] - box.low[2], part.visible = false;
+    out.parts.emplace_back("hit_" + std::to_string(i + 1), part);
+  }
+  return out;
 }
 
 void MapWorld::add_render_instances(std::vector<srf_simulator::render::Instance>& out, bool truth) const {

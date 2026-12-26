@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "srf_simulator/config/object_config.hpp"
 #include "srf_simulator/render/scene_renderer.hpp"
 #include "srf_simulator/render/scene_source.hpp"
 #include "srf_simulator/robot.hpp"
@@ -28,6 +29,9 @@ class MapWorld final : public srf_simulator::World, public srf_simulator::render
   explicit MapWorld(const std::string& ply);  // 못 읽거나 본 면이 없으면 std::runtime_error
 
   [[nodiscard]] const std::vector<MapBox>& boxes() const { return boxes_; }
+  // 월드 파일 (srf-simulator 의 WorldConfig) 에 넣을 물건: 본 면 (색은 그림으로, 라이다도 맞는다) + 부딪히는 상자 (안 보인다). 짐작한 면은 바닥만 따로 넣는다 (guessed_floor: 카메라가 비스듬해 못 잰 구멍이 하얗게 남지 않게)
+  //   그림은 directory/textures/ 에 쓴다. 면은 WorldConfig::save 가 옆 meshes/ 에 쓴다
+  [[nodiscard]] srf_simulator::ObjectConfig object(const std::string& name, const std::string& directory) const;
   void add_robot_mesh(const srf_simulator::SimulatorRobot& robot, std::shared_ptr<const srf_simulator::render::RobotMesh> mesh) { robots_.push_back({&robot, std::move(mesh)}); }
   void add_render_instances(std::vector<srf_simulator::render::Instance>& out, bool truth = false) const override;
 

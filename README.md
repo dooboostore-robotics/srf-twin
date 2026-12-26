@@ -73,13 +73,14 @@ Parts, threads, both flows and the states of the mirror: [architecture](docs/arc
 |---|---|
 | `world` | `MapWorld` (`world/map_world.hpp`): a 3D map (`surface.ply`) becomes a simulator world. Cameras and lidar see the measured surface, the robot collides with boxes made from it. `clearances` (`world/clearance.hpp`): how far a robot placed at given poses is from the nearest obstacle |
 | `calibration` | `fit_arm` · `fit_base` · `conclude` (`calibration/calibrate.hpp`): physical values from two recorded motions, with their uncertainty. `fit`: the least-squares search itself. `ScanMatcher`: body position from the lidar alone. `score`: difference to a known true pose |
+| `Twin` (`twin.hpp`) | Learns an unknown robot from its senses alone (scan, image, depth, joints, IMU): it drives the robot itself and asks a person for what it cannot do (put a box with an A4 sheet in front, tilt the robot). `real/`: `RealRobot` (attaches to a running robot, with its own SLAM), `Guide` (the 16 steps), `Mover`. `calibration/meter.hpp`: `Meter` finds field of view, camera pose, wheel radii and separation, lidar height and tilt, top speed and delay, and writes them as a URDF. `world/live_world.hpp`: the world it sees meanwhile. App: [tests/twin](https://github.com/dooboostore-robotics/srf-examples/tree/main/tests/twin) |
 | `mirror` | `LiveTwin` (`mirror/live.hpp`): two simulated copies (before and after calibration) get the same commands as the real robot, and the difference is measured live. `mirror/window.hpp` (two windows side by side) is header-only and needs `Qt6::Widgets` in your target |
 
 Shared types (recordings, time-stamped tracks) are in `srf_twin/track.hpp`.
 
 ## Build
 
-Put srf-engine and srf-simulator next to this repo (or pass `-DSRF_ENGINE_DIR=` · `-DSRF_SIMULATOR_DIR=`; without either they are fetched from GitHub once). Needs Qt 6.4 or newer; the first build compiles MuJoCo (a few minutes).
+Put srf-engine and srf-simulator next to this repo (or pass `-DSRF_ENGINE_DIR=` · `-DSRF_SIMULATOR_DIR=`; without either they are fetched from GitHub once). srf-tf, srf-map, srf-point-cloud-reconstruction and srf-cartographer are found the same way. Needs Qt 6.4 or newer; the first build compiles MuJoCo (a few minutes).
 
 ```bash
 git clone https://github.com/dooboostore-robotics/srf-engine.git

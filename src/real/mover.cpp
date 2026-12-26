@@ -1,0 +1,117 @@
+#include "srf_twin/real/mover.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "srf_engine/math.hpp"
+#include "srf_engine/util/i18n.hpp"
+
+namespace srf_twin {
+
+namespace i18n = srf_engine::i18n;
+namespace math = srf_engine::math;
+using Kind = GuideStep::Kind;
+
+namespace {
+constexpr double kHalfWidth = 0.22;  // m, 가는 길의 절반 폭
+constexpr double kSelf = 0.13;       // m, 이 안의 스캔은 제 몸이다
+constexpr double kSilence = 0.5;     // s, 스캔이 이만큼 끊기면 선다
+constexpr double kStep = 0.04;       // m, 이보다 높으면 걸린다
+}  // namespace
+
+Mover::State Mover::state() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return state_;
+}
+
+void Mover::start() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  state_ = {.moving = true, .stopped = {}}, turning_ = 0.0;
+}
+
+void Mover::stop() { halt({}); }
+
+void Mover::halt(std::string why) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  state_ = {.moving = false, .stopped = std::move(why)};
+}
+
+void Mover::scanned(const srf_engine::msgs::LaserScan& scan, double wall) {
+  double ahead = 1e9, behind = 1e9, around = 1e9, left = 1e9, right = 1e9;
+  for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
+    const double range = scan.ranges[i], a = scan.angle_min + static_cast<double>(i) * scan.angle_increment;
+    if (!std::isfinite(range) || range < std::max<double>(kSelf, scan.range_min) || range > scan.range_max) continue;
+    const double x = range * std::cos(a), y = range * std::sin(a);
+    around = std::min(around, range);
+    if (std::abs(y) < kHalfWidth) (x > 0.0 ? ahead : behind) = std::min(x > 0.0 ? ahead : behind, std::abs(x));
+    if (x > 0.0 && std::abs(x) < 1.0 && std::abs(y) >= kHalfWidth) (y > 0.0 ? left : right) = std::min(y > 0.0 ? left : right, std::abs(y));
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  ahead_ = ahead, behind_ = behind, around_ = around, left_ = left, right_ = right, scanned_at_ = wall;
+}
+
+void Mover::looked(const srf_engine::msgs::Image& depth, const CameraModel& camera, double wall) {
+  if (depth.encoding != "16UC1" || static_cast<int>(depth.width) != camera.width || static_cast<int>(depth.height) != camera.height || depth.data.size() < static_cast<std::size_t>(depth.step) * depth.height) return;
+  const auto turn = math::from_rpy(camera.roll, camera.pitch, camera.yaw);
+  std::vector<double> found;
+  for (int v = 0; v < camera.height; v += 4)
+    for (int u = 0; u < camera.width; u += 4) {
+      const std::size_t at = static_cast<std::size_t>(v) * depth.step + static_cast<std::size_t>(u) * 2;
+      const double z = 0.001 * (depth.data[at] | depth.data[at + 1] << 8);
+      if (z <= 0.0 || z > 1.5) continue;
+      const auto p = math::rotate(turn, srf_engine::msgs::Vector3{z, -(u - camera.cx) / camera.fx * z, -(v - camera.cy) / camera.fy * z});
+      if (const double height = p.z + camera.z; height > kStep && height < 0.5 && std::abs(p.y + camera.y) < kHalfWidth) found.push_back(p.x + camera.x);
+    }
+  double nearest = 1e9;
+  if (found.size() >= 20) std::nth_element(found.begin(), found.begin() + 10, found.end()), nearest = found[10];  // 튀는 점 몇 개는 안 본다
+  std::lock_guard<std::mutex> lock(mutex_);
+  seen_ahead_ = nearest, looked_at_ = wall;
+}
+
+srf_engine::msgs::Twist Mover::command(const GuideStep* step, bool settling, double wall) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  srf_engine::msgs::Twist out;
+  if (!state_.moving) return out;
+  const auto refuse = [&](std::string why) {
+    state_ = {.moving = false, .stopped = std::move(why)};
+    return srf_engine::msgs::Twist{};
+  };
+  if (step == nullptr || step->by_hand()) return refuse({});  // 사람의 차례다
+  if (wall - scanned_at_ > kSilence) return refuse(i18n::tr("srf-twin.move.no_scan"));
+  if (settling) return out;
+  const double ahead = std::min(ahead_, wall - looked_at_ < kSilence ? seen_ahead_ : 1e9);
+  switch (step->kind) {
+    case Kind::Forward:
+      if (ahead < kKeepOut) return refuse(i18n::tr("srf-twin.move.blocked_ahead"));
+      out.linear.x = kDriveSpeed;
+      break;
+    case Kind::Back:
+      if (behind_ < kKeepOut) return refuse(i18n::tr("srf-twin.move.blocked_behind"));
+      out.linear.x = -kDriveSpeed;
+      break;
+    case Kind::TurnLeft: case Kind::TurnRight:
+      if (around_ < kHalfWidth) return refuse(i18n::tr("srf-twin.move.blocked_around"));
+      out.angular.z = step->kind == Kind::TurnLeft ? kTurnSpeed : -kTurnSpeed;
+      break;
+    case Kind::Fast:
+      if (around_ < kHalfWidth) return refuse(i18n::tr("srf-twin.move.blocked_around"));
+      out.angular.z = kFastTurn;
+      break;
+    case Kind::LookAround:  // 막히면 넓은 쪽으로 돌고, 트이면 간다. ponytail: 안 본 곳을 찾아가지는 않는다 — 구석이 자주 빠지면 frontier 로
+      if (ahead < 0.6 && turning_ == 0.0) turning_ = left_ >= right_ ? 1.0 : -1.0;
+      if (ahead > 0.9) turning_ = 0.0;
+      if (turning_ != 0.0) {
+        if (around_ < kHalfWidth) return refuse(i18n::tr("srf-twin.move.blocked_around"));
+        out.angular.z = turning_ * kTurnSpeed;
+      } else {
+        out.linear.x = kDriveSpeed;
+        out.angular.z = std::clamp(0.5 * (std::min(left_, 1.0) - std::min(right_, 1.0)), -0.25, 0.25);  // 가까운 벽에서 멀어진다
+      }
+      break;
+    default: break;  // Still
+  }
+  return out;
+}
+
+}  // namespace srf_twin
