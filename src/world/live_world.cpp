@@ -53,10 +53,10 @@ double area_of(const TsdfMesh& mesh, std::size_t triangles) {
 }
 }  // namespace
 
-LiveWorld::LiveWorld(RealRobot& robot, Parameters parameters, Parameters slam) : robot_(robot),
-    slam_(robot.context(), "twin_slam", [&] {
+LiveWorld::LiveWorld(RealApp& app, Parameters parameters, Parameters slam) : app_(app),
+    slam_(app.context(), "twin_slam", [&] {
       slam.insert_or_assign("mode", std::string("mapping"));
-      slam.insert_or_assign("scan_topic", robot.options().scan_topic), slam.insert_or_assign("points_topic", std::string());
+      slam.insert_or_assign("scan_topic", app.options().scan_topic), slam.insert_or_assign("points_topic", std::string());
       slam.insert_or_assign("map_frame", std::string("map")), slam.insert_or_assign("odom_frame", std::string("start")), slam.insert_or_assign("tracking_frame", std::string(kLidarFrame));
       // 바퀴를 모른다: 앞 자리에서 시작해 스캔마다 맞춘다. 창 = 스캔 한 장 (0.1 s) 동안 움직일 수 있는 만큼
       slam.insert_or_assign("odom_static", true);
@@ -65,26 +65,26 @@ LiveWorld::LiveWorld(RealRobot& robot, Parameters parameters, Parameters slam) :
       slam.try_emplace("relocalize_linear_window", 3.0);  // m, 놓치면 (seek) 이만큼까지 · 모든 방향으로 찾는다
       return std::move(slam);
     }()),
-    node_(robot.context(), "point_cloud_reconstruction", [&] {
+    node_(app.context(), "point_cloud_reconstruction", [&] {
       parameters.insert_or_assign("cloud_topic", std::string("twin_cloud")), parameters.insert_or_assign("base_frame", std::string(kLidarFrame)), parameters.insert_or_assign("map_frame", std::string("map"));
       parameters.insert_or_assign("slam_status_topic", std::string("slam_status"));  // SLAM 이 새로 시작하면 (clear) 세상도 비운다
       parameters.try_emplace("enable_objects", false), parameters.try_emplace("enable_floor", false);
       return std::move(parameters);
     }()),
-    splats_(robot.context(), "gaussian_splatting", {{"color_topic", std::string("twin_color/image")}, {"depth_topic", std::string("twin_depth/image")}, {"slam_status_topic", std::string("slam_status")},
+    splats_(app.context(), "gaussian_splatting", {{"color_topic", std::string("twin_color/image")}, {"depth_topic", std::string("twin_depth/image")}, {"slam_status_topic", std::string("slam_status")},
                                                     {"odom_frame", std::string("map")}, {"base_frame", std::string(kLidarFrame)}}),  // 바퀴를 모른다: 움직임은 map 에서만 보인다 (start 는 라이다에 붙어 있다)
-    watcher_(robot.context(), "twin_world") {
+    watcher_(app.context(), "twin_world") {
   srf_engine::msgs::TransformStamped still;
   still.header.frame_id = "start", still.child_frame_id = kLidarFrame, still.transform.rotation.w = 1.0;
   srf_tf::StaticTransformBroadcaster(watcher_).send_transform(still);
   cloud_ = watcher_.create_publisher<srf_engine::msgs::PointCloud2>("twin_cloud", srf_engine::QOS_SENSOR_DATA);
-  watcher_.subscribe<srf_engine::msgs::Image>(robot.options().image_topic, [this](const srf_engine::msgs::Image& m) {
+  watcher_.subscribe<srf_engine::msgs::Image>(app.options().image_topic, [this](const srf_engine::msgs::Image& m) {
     auto image = std::make_shared<const srf_engine::msgs::Image>(m);
     std::lock_guard<std::mutex> lock(mutex_);
     image_ = std::move(image);
     take_photo();
   }, srf_engine::QOS_SENSOR_DATA);
-  watcher_.subscribe<srf_engine::msgs::Image>(robot.options().depth_topic, [this](const srf_engine::msgs::Image& m) { look(m); }, srf_engine::QOS_SENSOR_DATA);
+  watcher_.subscribe<srf_engine::msgs::Image>(app.options().depth_topic, [this](const srf_engine::msgs::Image& m) { look(m); }, srf_engine::QOS_SENSOR_DATA);
   node_.set_mesh_listener([this](std::shared_ptr<const TsdfMesh> mesh) {
     const std::span<const std::array<std::uint32_t, 3>> all(mesh->triangles), seen = all.first(all.size() - mesh->filled), filled = all.last(mesh->filled);
     std::vector<render::Instance> drawn;
@@ -97,13 +97,13 @@ LiveWorld::LiveWorld(RealRobot& robot, Parameters parameters, Parameters slam) :
     std::lock_guard<std::mutex> lock(mutex_);
     mesh_ = std::move(mesh), drawn_ = std::move(drawn), area_ = area, ++updates_;
   });
-  watcher_.subscribe<srf_engine::msgs::LaserScan>(robot.options().scan_topic, [this](const srf_engine::msgs::LaserScan& m) {
+  watcher_.subscribe<srf_engine::msgs::LaserScan>(app.options().scan_topic, [this](const srf_engine::msgs::LaserScan& m) {
     std::lock_guard<std::mutex> lock(mutex_);
     scanned_at_ = m.header.stamp;
   }, srf_engine::QOS_SENSOR_DATA);
   watcher_.create_wall_timer(0.01, [this] { follow(); });
   watcher_.create_wall_timer(0.5, [this] {  // 로봇을 다시 켰다 (시각이 뒤로 갔다): 앞의 것은 자리가 맞지 않는다
-    const auto real = robot_.state();
+    const auto real = app_.state();
     if (!real.time) return;
     if (*real.time < time_ - 1.0) clear();
     time_ = *real.time;
@@ -134,7 +134,7 @@ void LiveWorld::see(const std::optional<CameraModel>& depth, const std::optional
 
 void LiveWorld::seek(bool on) {
   if (std::lock_guard<std::mutex> lock(mutex_); std::exchange(seeking_, on) == on) return;
-  robot_.context().parameters().set(slam_.name(), "relocalize_after_rejects", std::int64_t{on ? kLost : 0});
+  app_.context().parameters().set(slam_.name(), "relocalize_after_rejects", std::int64_t{on ? kLost : 0});
 }
 
 std::optional<LiveWorld::Place> LiveWorld::place() const {
@@ -227,7 +227,7 @@ void LiveWorld::add_render_instances(std::vector<render::Instance>& out) const {
 }
 
 void LiveWorld::clear() {
-  auto& parameters = robot_.context().parameters();  // 쉬었다 다시: 지금 자리에서 새 지도를 시작한다. slam_status 를 듣는 node_ 도 비운다
+  auto& parameters = app_.context().parameters();  // 쉬었다 다시: 지금 자리에서 새 지도를 시작한다. slam_status 를 듣는 node_ 도 비운다
   parameters.set(slam_.name(), "mode", std::string("idle")), parameters.set(slam_.name(), "mode", std::string("mapping"));
   std::lock_guard<std::mutex> lock(mutex_);
   mesh_.reset(), drawn_.clear(), area_ = 0.0;
@@ -240,7 +240,7 @@ bool LiveWorld::save(const std::string& ply) const {
     mesh = mesh_;
   }
   if (!mesh || mesh->triangles.size() == mesh->filled) return false;
-  return srf_engine::write_ply(ply, srf_engine::make_cloud(mesh->positions, mesh->colors, "map", robot_.context().now()), {mesh->triangles, mesh->filled});
+  return srf_engine::write_ply(ply, srf_engine::make_cloud(mesh->positions, mesh->colors, "map", app_.context().now()), {mesh->triangles, mesh->filled});
 }
 
 }  // namespace srf_twin

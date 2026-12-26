@@ -8,7 +8,7 @@
 
 namespace srf_twin {
 
-class RobotClock final : public srf_engine::TimeSource {
+class AppClock final : public srf_engine::TimeSource {
  public:
   void heard(double stamp) {  // 로봇의 메시지가 왔다
     std::lock_guard<std::mutex> lock(mutex_);

@@ -19,7 +19,7 @@
 #include "srf_simulator/render/scene_renderer.hpp"
 #include "srf_tf/tf_topics.hpp"
 #include "srf_twin/calibration/sheet_sight.hpp"
-#include "srf_twin/real/real_robot.hpp"
+#include "srf_twin/real/real_app.hpp"
 
 namespace srf_twin {
 
@@ -27,7 +27,7 @@ class LiveWorld {
  public:
   using Parameters = std::map<std::string, srf_engine::ParamValue>;
   // parameters: point_cloud_reconstruction 의 (voxel_size · fill_holes …), slam: cartographer_node 의 (submap.plugin …). 토픽과 좌표계 이름은 여기서 정한다
-  explicit LiveWorld(RealRobot& robot, Parameters parameters = {}, Parameters slam = {});
+  explicit LiveWorld(RealApp& app, Parameters parameters = {}, Parameters slam = {});
   ~LiveWorld();
   LiveWorld(const LiveWorld&) = delete;
   LiveWorld& operator=(const LiveWorld&) = delete;
@@ -63,7 +63,7 @@ class LiveWorld {
   void look(const srf_engine::msgs::Image& depth);
   void take_photo();
   void follow();
-  RealRobot& robot_;
+  RealApp& app_;
   mutable std::mutex mutex_;
   double time_ = 0.0;
   std::optional<CameraModel> depth_, camera_;

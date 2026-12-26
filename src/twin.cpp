@@ -20,12 +20,12 @@ namespace {
 double wall() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }  // namespace
 
-Twin::Twin(RealRobot& robot, LiveWorld& world, std::string directory) : robot_(robot), world_(world), directory_(std::move(directory)),
-    saver_(robot.context(), "map_saver", {{"maps_directory", directory_ + "/maps"}, {"map_surface_topic", std::string()}, {"splats_save_service", std::string("gaussian_splatting/save")}}),  // surface.ply 는 save_map 이 면까지 적는다
-    catalog_(robot.context(), "map_catalog", {{"maps_directory", directory_ + "/maps"}, {"map_marker", std::string()}}),
-    meter_(robot), node_(robot.context(), "twin_guide") {
-  node_.subscribe<srf_engine::msgs::LaserScan>(robot.options().scan_topic, [this](const auto& m) { mover_.scanned(m, wall()); }, srf_engine::QOS_SENSOR_DATA);
-  node_.subscribe<srf_engine::msgs::Image>(robot.options().depth_topic, [this](const auto& m) {
+Twin::Twin(RealApp& app, LiveWorld& world, std::string directory) : app_(app), world_(world), directory_(std::move(directory)),
+    saver_(app.context(), "map_saver", {{"maps_directory", directory_ + "/maps"}, {"map_surface_topic", std::string()}, {"splats_save_service", std::string("gaussian_splatting/save")}}),  // surface.ply 는 save_map 이 면까지 적는다
+    catalog_(app.context(), "map_catalog", {{"maps_directory", directory_ + "/maps"}, {"map_marker", std::string()}}),
+    meter_(app), node_(app.context(), "twin_guide") {
+  node_.subscribe<srf_engine::msgs::LaserScan>(app.options().scan_topic, [this](const auto& m) { mover_.scanned(m, wall()); }, srf_engine::QOS_SENSOR_DATA);
+  node_.subscribe<srf_engine::msgs::Image>(app.options().depth_topic, [this](const auto& m) {
     if (const auto eye = meter_.state().depth) mover_.looked(m, *eye, wall());
   }, srf_engine::QOS_SENSOR_DATA);
   node_.create_wall_timer(0.05, [this] { follow(); });
@@ -35,11 +35,11 @@ Twin::~Twin() {
   if (std::lock_guard<std::mutex> lock(mutex_); true) splats_.clear();  // 새로 적기를 시작하지 않는다
   if (writing_.valid()) writing_.wait();
   node_.shutdown();
-  if (driven_) robot_.drive({});
+  if (driven_) app_.drive({});
 }
 
 void Twin::follow() {
-  const auto now = robot_.state();
+  const auto now = app_.state();
   std::lock_guard<std::mutex> lock(mutex_);
   const GuideStep* step = nullptr;
   if (now.body && now.time && now.connected) {
@@ -69,7 +69,7 @@ void Twin::follow() {
   finish_splats();
   const auto speed = steered ? mover_.steer(wall() - wanted_at_ < 0.3 ? wanted_ : srf_engine::msgs::Twist{}, wall()) : mover_.command(step, guide_ && guide_->settling(), wall());
   const bool moving = steered ? speed.linear.x != 0.0 || speed.angular.z != 0.0 : mover_.state().moving;
-  if (moving || driven_) robot_.drive(speed);
+  if (moving || driven_) app_.drive(speed);
   meter_.commanded(speed.linear.x != 0.0 || speed.angular.z != 0.0);
   driven_ = moving;
 }
@@ -171,7 +171,7 @@ std::string Twin::surface_path() const { return (std::filesystem::path(directory
 
 std::string Twin::save_map(const std::string& name) {
   namespace i18n = srf_engine::i18n;
-  if (!robot_.state().body) return i18n::tr("srf-twin.map.no_map");
+  if (!app_.state().body) return i18n::tr("srf-twin.map.no_map");
   std::filesystem::create_directories(std::filesystem::path(directory_) / "maps");
   srf_map::SaveMapRequest request;
   request.map_url = name;
@@ -185,7 +185,7 @@ std::string Twin::save_map(const std::string& name) {
 
 bool Twin::save() {
   std::filesystem::create_directories(directory_);
-  const auto real = robot_.state();
+  const auto real = app_.state();
   const auto guide = this->guide();
   const std::string path = (std::filesystem::path(directory_) / "guide.yaml").string();
   std::ofstream out(path);

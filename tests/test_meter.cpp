@@ -267,18 +267,19 @@ SRF_TEST(the_meter_knows_by_itself_when_it_was_tilted_enough) {
   options.name = "pak", options.executor_threads = 1;
   options.network.host = "127.0.0.1", options.network.announce = false;
   srf_engine::Context pak(options);
-  srf_twin::RealRobotOptions twin;
+  srf_twin::RealAppOptions twin;
   twin.network.add_server("127.0.0.1", pak.peer_network()->port());
-  srf_twin::RealRobot real(twin);
+  srf_twin::RealApp real(twin);
   srf_twin::Meter meter(real);
   std::size_t way = 0;
+  double time = pak.now();  // 보낸 시각은 셈으로: 컴퓨터가 바빠 늦게 보내도 기울인 빠르기는 같다
   const auto lean = [&](double angle, int times) {  // 10 ms 마다 IMU, 세 번에 한 번 스캔
     for (int i = 0; i < times; ++i) {
       srf_engine::msgs::Imu imu;
-      imu.header.stamp = pak.now(), imu.linear_acceleration = up_at(way, angle * kDegree);
+      imu.header.stamp = time += 0.01, imu.linear_acceleration = up_at(way, angle * kDegree);
       pak.topics().publish("imu", imu, srf_engine::QOS_SENSOR_DATA);
       auto scan = scan_at(way, angle * kDegree);
-      scan.header.stamp = pak.now();
+      scan.header.stamp = time;
       if (i % 3 == 0) pak.topics().publish("scan", scan, srf_engine::QOS_SENSOR_DATA);
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }

@@ -12,7 +12,7 @@
 #include "srf_twin/real/guidance.hpp"
 #include "srf_twin/real/guide.hpp"
 #include "srf_twin/real/mover.hpp"
-#include "srf_twin/real/real_robot.hpp"
+#include "srf_twin/real/real_app.hpp"
 #include "srf_twin/world/live_world.hpp"
 
 namespace srf_twin {
@@ -21,7 +21,7 @@ class Twin {
  public:
   // directory: save 가 적는 폴더 — surface.ply (세상, MapWorld 가 읽는다) · guide.yaml (동작마다 한 때 · 지연 · 잰 값) · robot.urdf (알아낸 몸, 주행까지 쟀을 때)
   //   · maps/<이름>/ (save_map). map_saver · map_catalog 가 이 twin 의 App 에 있다: 웹 지도 패널의 "다른 로봇에서 지도 복사" 로 로봇에 옮긴다
-  Twin(RealRobot& robot, LiveWorld& world, std::string directory);
+  Twin(RealApp& app, LiveWorld& world, std::string directory);
   ~Twin();
 
   [[nodiscard]] std::optional<Guide> guide() const;  // 스캔으로 아직 자리를 못 잡았으면 nullopt
@@ -46,7 +46,7 @@ class Twin {
  private:
   void follow();
   void finish_splats();
-  RealRobot& robot_;
+  RealApp& app_;
   LiveWorld& world_;
   std::string directory_;
   mutable std::mutex mutex_;

@@ -1,5 +1,5 @@
 #pragma once
-// 토픽 하나가 진짜 로봇에서 여기까지 얼마나 늦게 오는가. 시각을 재는 것은 부르는 쪽 (RealRobot) 이고 여기서는 모아서 셈한다
+// 토픽 하나가 진짜 로봇에서 여기까지 얼마나 늦게 오는가. 시각을 재는 것은 부르는 쪽 (RealApp) 이고 여기서는 모아서 셈한다
 #include <cstdint>
 #include <deque>
 #include <optional>

@@ -238,12 +238,12 @@ WalkFit fit_walks(const WalkFit& known, const std::vector<Walk>& walks) {
   return out;
 }
 
-Meter::Meter(RealRobot& robot) : robot_(robot), node_(robot.context(), "twin_calibration") {
+Meter::Meter(RealApp& app) : app_(app), node_(app.context(), "twin_calibration") {
   node_.subscribe<srf_engine::msgs::JointState>(srf_engine::JOINT_STATES_TOPIC_NAME, [this](const auto& m) { turned(m); });
   for (const char* topic : {"imu", "imu/data"}) node_.subscribe<srf_engine::msgs::Imu>(topic, [this](const auto& m) { leaned(m); }, srf_engine::QOS_SENSOR_DATA);
-  node_.subscribe<srf_engine::msgs::LaserScan>(robot.options().scan_topic, [this](const auto& m) { scanned(m); }, srf_engine::QOS_SENSOR_DATA);
-  node_.subscribe<srf_engine::msgs::Image>(robot.options().depth_topic, [this](const auto& m) { feel(m); }, srf_engine::QOS_SENSOR_DATA);
-  node_.subscribe<srf_engine::msgs::Image>(robot.options().image_topic, [this](const auto& m) { look(m); }, srf_engine::QOS_SENSOR_DATA);
+  node_.subscribe<srf_engine::msgs::LaserScan>(app.options().scan_topic, [this](const auto& m) { scanned(m); }, srf_engine::QOS_SENSOR_DATA);
+  node_.subscribe<srf_engine::msgs::Image>(app.options().depth_topic, [this](const auto& m) { feel(m); }, srf_engine::QOS_SENSOR_DATA);
+  node_.subscribe<srf_engine::msgs::Image>(app.options().image_topic, [this](const auto& m) { look(m); }, srf_engine::QOS_SENSOR_DATA);
 }
 
 Meter::~Meter() { node_.shutdown(); }
@@ -366,7 +366,7 @@ void Meter::forget_camera() {
 }
 
 void Meter::scanned(const srf_engine::msgs::LaserScan& scan) {
-  const auto body = robot_.state().body;
+  const auto body = app_.state().body;
   std::lock_guard<std::mutex> lock(mutex_);
   const double passed = scan.header.stamp - scan_.header.stamp;
   scan_ = scan, rate_ = 0.0;

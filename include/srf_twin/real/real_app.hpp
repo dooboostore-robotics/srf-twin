@@ -21,7 +21,7 @@
 #include "srf_tf/buffer.hpp"
 #include "srf_tf/tf_topics.hpp"
 #include "srf_twin/real/link_delay.hpp"
-#include "srf_twin/real/robot_clock.hpp"
+#include "srf_twin/real/app_clock.hpp"
 
 namespace srf_twin {
 
@@ -30,7 +30,7 @@ inline constexpr const char *kLidarFrame = "lidar", *kCameraFrame = "eye";
 
 [[nodiscard]] QImage picture_of(const srf_engine::msgs::Image& image);  // 색 영상 (jpeg · png · rgb8 · bgr8). 읽을 수 없으면 빈 그림
 
-struct RealRobotOptions {
+struct RealAppOptions {
   srf_engine::net::PeerNetworkOptions network;             // servers = 붙을 로봇 하나. host 는 비운다 (이쪽은 문을 열지 않는다)
   srf_engine::net::PeerNetworkOptions viewers;             // 이 PC 안의 context 를 볼 viz 에게 여는 문 (host · port). host 를 비우면 안 연다 (보통)
   std::string scan_topic = "scan";
@@ -49,15 +49,15 @@ struct RealState {
   std::map<std::string, DelaySummary> delays;              // 토픽마다
 };
 
-class RealRobot {
+class RealApp {
  public:
-  explicit RealRobot(RealRobotOptions options);
-  ~RealRobot();
-  RealRobot(const RealRobot&) = delete;
-  RealRobot& operator=(const RealRobot&) = delete;
+  explicit RealApp(RealAppOptions options);
+  ~RealApp();
+  RealApp(const RealApp&) = delete;
+  RealApp& operator=(const RealApp&) = delete;
 
   [[nodiscard]] RealState state() const;
-  [[nodiscard]] const RealRobotOptions& options() const { return options_; }
+  [[nodiscard]] const RealAppOptions& options() const { return options_; }
   // 받은 것이 도는 이 PC 안의 Context: 세상을 만드는 노드를 여기에 둔다
   [[nodiscard]] srf_engine::Context& context() { return *context_; }
   // 로봇과 이어진 Context: 받은 그대로 녹화할 때 (srf::bag::Recorder::start). 여기에 내면 로봇에게 간다 — drive 말고는 내지 않는다
@@ -76,8 +76,8 @@ class RealRobot {
   void arrived(const std::string& topic, double stamp);
   void read_clock();
 
-  RealRobotOptions options_;
-  std::shared_ptr<RobotClock> robot_clock_ = std::make_shared<RobotClock>();
+  RealAppOptions options_;
+  std::shared_ptr<AppClock> app_clock_ = std::make_shared<AppClock>();
   std::unique_ptr<srf_engine::Context> context_;
   std::shared_ptr<srf_engine::Strand> strand_;
   std::unique_ptr<srf_engine::Node> node_;

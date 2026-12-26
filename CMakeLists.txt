@@ -73,7 +73,7 @@ add_library(srf_twin STATIC
   src/real/guide.cpp
   src/real/link_delay.cpp
   src/real/mover.cpp
-  src/real/real_robot.cpp
+  src/real/real_app.cpp
   src/track.cpp
   src/twin.cpp
   src/world/clearance.cpp

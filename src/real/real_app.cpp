@@ -1,4 +1,4 @@
-#include "srf_twin/real/real_robot.hpp"
+#include "srf_twin/real/real_app.hpp"
 
 #include <cmath>
 #include <exception>
@@ -21,13 +21,13 @@ QImage picture_of(const Image& m) {
   return {};
 }
 
-RealRobot::RealRobot(RealRobotOptions options) : options_(std::move(options)) {
+RealApp::RealApp(RealAppOptions options) : options_(std::move(options)) {
   srf_engine::Context::Options local;
   local.name = "twin-meter";
   local.network = options_.viewers;
   local.network.name = local.name;
   local.executor_threads = 4;
-  local.time_source = robot_clock_;
+  local.time_source = app_clock_;
   context_ = std::make_unique<srf_engine::Context>(std::move(local));
   strand_ = std::make_shared<srf_engine::Strand>(context_->executor());
   node_ = std::make_unique<srf_engine::Node>(*context_, "twin");
@@ -58,7 +58,7 @@ RealRobot::RealRobot(RealRobotOptions options) : options_(std::move(options)) {
   for (const char* topic : {"imu", "imu/data"}) follow<Imu>(topic, srf_engine::QOS_SENSOR_DATA);
 }
 
-RealRobot::~RealRobot() {
+RealApp::~RealApp() {
   link_->shutdown();
   link_.reset();
   context_->executor().join();  // 넘겨 둔 것까지 끝낸다
@@ -66,7 +66,7 @@ RealRobot::~RealRobot() {
 }
 
 template <class T>
-void RealRobot::follow(const std::string& topic, srf_engine::QoS qos) {
+void RealApp::follow(const std::string& topic, srf_engine::QoS qos) {
   const auto subscription = link_->topics().subscribe<T>(topic, [this, topic, qos](const T& m) {
     arrived(topic, m.header.stamp);
     auto message = std::make_shared<T>(m);
@@ -79,7 +79,7 @@ void RealRobot::follow(const std::string& topic, srf_engine::QoS qos) {
   topics_[topic].stats = [subscription] { return subscription.stats(); };
 }
 
-void RealRobot::read_clock() {
+void RealApp::read_clock() {
   std::optional<srf_engine::net::ClockOffset> found;
   for (const auto& clock : link_->peer_network()->clocks())
     if (clock.hops == 0) found = clock;
@@ -87,7 +87,7 @@ void RealRobot::read_clock() {
   clock_ = found;
 }
 
-void RealRobot::arrived(const std::string& topic, double stamp) {
+void RealApp::arrived(const std::string& topic, double stamp) {
   const double now = link_->now();
   std::lock_guard<std::mutex> lock(mutex_);
   Topic& one = topics_[topic];
@@ -99,13 +99,13 @@ void RealRobot::arrived(const std::string& topic, double stamp) {
   one.delay.add(link_->time_source().monotonic(), network, total);
   if ((topic != options_.scan_topic && topic != srf_engine::JOINT_STATES_TOPIC_NAME) || !std::isfinite(stamp)) return;
   time_ = stamp;
-  robot_clock_->heard(stamp);
+  app_clock_->heard(stamp);
 }
 
-void RealRobot::drive(const Twist& speed) { link_->topics().publish(options_.drive_topic, speed, srf_engine::QOS_CMD_VEL); }
+void RealApp::drive(const Twist& speed) { link_->topics().publish(options_.drive_topic, speed, srf_engine::QOS_CMD_VEL); }
 
-RealState RealRobot::state() const {
-  const_cast<RealRobot*>(this)->read_clock();
+RealState RealApp::state() const {
+  const_cast<RealApp*>(this)->read_clock();
   RealState out;
   out.connected = !link_->peer_network()->peer_endpoints().empty();
   try {
@@ -120,7 +120,7 @@ RealState RealRobot::state() const {
   return out;
 }
 
-void RealRobot::add_render_instances(std::vector<render::Instance>& out) const {
+void RealApp::add_render_instances(std::vector<render::Instance>& out) const {
   const auto now = state();
   if (!now.body) return;
   std::shared_ptr<const LaserScan> scan;

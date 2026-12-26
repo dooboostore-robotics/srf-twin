@@ -22,7 +22,7 @@
 #include "srf_twin/calibration/depth_sight.hpp"
 #include "srf_twin/calibration/sheet_sight.hpp"
 #include "srf_twin/calibration/tilt.hpp"
-#include "srf_twin/real/real_robot.hpp"
+#include "srf_twin/real/real_app.hpp"
 
 namespace srf_twin {
 
@@ -120,7 +120,7 @@ class Meter {
     std::string left_wheel, right_wheel;       // 알아낸 바퀴 관절
   };
 
-  explicit Meter(RealRobot& robot);
+  explicit Meter(RealApp& app);
   ~Meter();
   Meter(const Meter&) = delete;
   Meter& operator=(const Meter&) = delete;
@@ -162,7 +162,7 @@ class Meter {
   [[nodiscard]] std::optional<WalkFit> body() const;  // 지금 아는 바퀴와 축. 다 모르면 nullopt
   void clear_drive();
 
-  RealRobot& robot_;
+  RealApp& app_;
   mutable std::mutex mutex_;
   std::optional<CameraModel> camera_;  // 지금까지 잰 것
   double kept_focal_ = 0.0;            // px, 정한 자리들로만 잰 것. 새 자리의 거리를 이것으로 본다

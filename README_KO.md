@@ -73,7 +73,7 @@ flowchart LR
 |---|---|
 | `world` | `MapWorld` (`world/map_world.hpp`): 3D 지도 (`surface.ply`) 가 시뮬의 세상이 된다. 카메라 · 라이다에는 잰 면이 보이고, 부딪히는 것은 그 면으로 만든 상자다. `clearances` (`world/clearance.hpp`): 로봇을 놓은 자리마다 가장 가까운 장애물까지의 거리 |
 | `calibration` | `fit_arm` · `fit_base` · `conclude` (`calibration/calibrate.hpp`): 녹화한 두 동작에서 물리값과 그 불확실도를 찾는다. `fit`: 최소제곱 찾기 자체. `ScanMatcher`: 라이다만으로 잰 몸 자리. `score`: 참 자세를 알 때의 차이 |
-| `Twin` (`twin.hpp`) | 모르는 로봇을 감각 (scan · 영상 · 뎁스 · 관절 · IMU) 만으로 알아 간다. 스스로 로봇을 움직이고, 못 하는 일은 사람에게 부탁한다 (A4 를 붙인 상자 놓기, 로봇 기울이기). `real/`: `RealRobot` (켜져 있는 로봇에 붙는다. SLAM 은 제 것), `Guide` (16 단계), `Mover`. `calibration/meter.hpp`: `Meter` 가 화각, 카메라 자리, 바퀴 반지름 · 간격, 라이다 높이 · 기울기, 최고 속도, 지연을 재어 URDF 로 적는다. `world/live_world.hpp`: 그동안 본 세상. 앱: [tests/twin](https://github.com/dooboostore-robotics/srf-examples/tree/main/tests/twin) |
+| `Twin` (`twin.hpp`) | 모르는 로봇을 감각 (scan · 영상 · 뎁스 · 관절 · IMU) 만으로 알아 간다. 스스로 로봇을 움직이고, 못 하는 일은 사람에게 부탁한다 (A4 를 붙인 상자 놓기, 로봇 기울이기). `real/`: `RealApp` (켜져 있는 로봇에 붙는다. SLAM 은 제 것), `Guide` (16 단계), `Mover`. `calibration/meter.hpp`: `Meter` 가 화각, 카메라 자리, 바퀴 반지름 · 간격, 라이다 높이 · 기울기, 최고 속도, 지연을 재어 URDF 로 적는다. `world/live_world.hpp`: 그동안 본 세상. 앱: [tests/twin](https://github.com/dooboostore-robotics/srf-examples/tree/main/tests/twin) |
 | `mirror` | `LiveTwin` (`mirror/live.hpp`): 복제 둘 (맞추기 전 · 후) 이 진짜와 같은 명령을 받고, 그 차이를 실시간으로 잰다. `mirror/window.hpp` (두 창을 나란히) 는 헤더뿐이라 앱이 `Qt6::Widgets` 를 링크한다 |
 
 같이 쓰는 자료형 (녹화, 시각이 붙은 값의 줄) 은 `srf_twin/track.hpp` 에 있다.

@@ -13,7 +13,7 @@
 #include "srf_twin/real/guide.hpp"
 #include "srf_twin/real/link_delay.hpp"
 #include "srf_twin/real/mover.hpp"
-#include "srf_twin/real/real_robot.hpp"
+#include "srf_twin/real/real_app.hpp"
 #include "srf_twin/world/live_world.hpp"
 #include "test_framework.hpp"
 
@@ -35,7 +35,7 @@ struct Driver {  // 로봇을 모는 사람: 20 Hz
 };
 }  // namespace
 
-SRF_TEST(guide_knows_from_the_robot_alone_what_was_done) {
+SRF_TEST(guide_knows_from_the_app_alone_what_was_done) {
   srf_twin::Guide guide(srf_twin::guide_steps(true));
   CHECK_EQ(std::size_t{16}, guide.steps().size());
   Driver driver{guide};
@@ -159,7 +159,7 @@ srf_engine::msgs::LaserScan room(double stamp, double x) {  // 4 × 3 m 의 방 
 }
 }  // namespace
 
-SRF_TEST(the_robot_gets_the_speed_and_nothing_else) {
+SRF_TEST(the_app_gets_the_speed_and_nothing_else) {
   srf_engine::Context::Options options;
   options.name = "pak", options.executor_threads = 1;
   options.network.host = "127.0.0.1", options.network.announce = false;
@@ -167,9 +167,9 @@ SRF_TEST(the_robot_gets_the_speed_and_nothing_else) {
   std::atomic<int> heard{0}, pushed{0};
   pak.topics().subscribe<srf_engine::msgs::PointCloud2>("points", [&](const auto&) { ++heard; });
   pak.topics().subscribe<srf_engine::msgs::Twist>("cmd_vel_teleop", [&](const auto& m) { pushed += m.linear.x == 0.1; }, srf_engine::QOS_CMD_VEL);
-  srf_twin::RealRobotOptions twin;
+  srf_twin::RealAppOptions twin;
   twin.network.add_server("127.0.0.1", pak.peer_network()->port());
-  srf_twin::RealRobot real(twin);
+  srf_twin::RealApp real(twin);
   srf_engine::msgs::Twist speed;
   speed.linear.x = 0.1;
   srf_twin::RealState state;
@@ -191,9 +191,9 @@ SRF_TEST(the_twin_finds_its_place_and_the_world_from_the_senses_alone) {
   options.name = "pak", options.executor_threads = 1;
   options.network.host = "127.0.0.1", options.network.announce = false;
   srf_engine::Context pak(options);
-  srf_twin::RealRobotOptions twin;
+  srf_twin::RealAppOptions twin;
   twin.network.add_server("127.0.0.1", pak.peer_network()->port());
-  srf_twin::RealRobot real(twin);
+  srf_twin::RealApp real(twin);
   srf_twin::LiveWorld live(real);
   double off = 0.0, x = 0.0;  // 로봇의 시계는 이 PC 와 다르다
   const auto send = [&] {
